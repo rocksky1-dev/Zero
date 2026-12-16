@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Zero</string>
+    <string name="accessibility_service_desc">Allows Zero to read screen elements and perform taps, swipes, and typing for hands-free Auto-Pilot control.</string>
+</resources>

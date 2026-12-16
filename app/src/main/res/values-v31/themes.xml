@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.Zero" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#F6F6F2</item>
+        <item name="android:navigationBarColor">#F6F6F2</item>
+        <item name="android:windowBackground">@color/splash_background</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>
