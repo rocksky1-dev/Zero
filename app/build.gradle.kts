@@ -14,7 +14,9 @@ android {
     defaultConfig {
         applicationId = "com.zero.agent"
         minSdk = 26
-        targetSdk = 35
+        // targetSdk = 28 matches Termux & AntiGem so Android 10-15 allows execve()
+        // on standalone Linux binaries in filesDir/usr/bin without error=13 Permission denied.
+        targetSdk = 28
         versionCode = appVersionCode
         versionName = appVersionName
     }

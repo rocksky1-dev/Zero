@@ -321,6 +321,15 @@ fun ZeroHomeScreen() {
         }
     }
 
+    LaunchedEffect(Unit) {
+        ZeroOverlayState.autoPilotOff.collect {
+            autoPilot = false
+            overlayEnabled = false
+            isListening = false
+            prefs.edit().putBoolean("overlay_enabled", false).apply()
+        }
+    }
+
     val micPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -575,6 +584,7 @@ fun ZeroHomeScreen() {
                                         }
                                     }
                                 } else {
+                                    ZeroFloatingService.stopAutoPilot(context)
                                     ZeroOverlayState.setIdle()
                                     ZeroFloatingService.stop(context)
                                 }

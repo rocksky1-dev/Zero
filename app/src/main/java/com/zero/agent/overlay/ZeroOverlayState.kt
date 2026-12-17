@@ -8,7 +8,8 @@ import kotlinx.coroutines.flow.asStateFlow
 data class OverlayStatus(
     val text: String = "Zero",
     val isActive: Boolean = false,
-    val isListening: Boolean = false
+    val isListening: Boolean = false,
+    val isAccessibilityOff: Boolean = false
 )
 
 object ZeroOverlayState {
@@ -22,6 +23,13 @@ object ZeroOverlayState {
     // Spoken commands captured by ZeroFloatingService's mic listener.
     private val _spokenCommands = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val spokenCommands = _spokenCommands.asSharedFlow()
+
+    private val _autoPilotOff = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+    val autoPilotOff = _autoPilotOff.asSharedFlow()
+
+    fun notifyAutoPilotOff() {
+        _autoPilotOff.tryEmit(Unit)
+    }
 
     @Volatile
     var onStopRequested: (() -> Unit)? = null
@@ -58,6 +66,16 @@ object ZeroOverlayState {
         _audioLevel.value = 0f
         val compact = if (headline.length > 22) headline.take(20) + "…" else headline
         _status.value = OverlayStatus(text = compact, isActive = true, isListening = false)
+    }
+
+    fun setAccessibilityOff() {
+        _audioLevel.value = 0f
+        _status.value = OverlayStatus(
+            text = "Enable Access",
+            isActive = true,
+            isListening = false,
+            isAccessibilityOff = true
+        )
     }
 
     fun requestStop() {

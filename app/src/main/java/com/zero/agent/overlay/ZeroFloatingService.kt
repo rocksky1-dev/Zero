@@ -23,6 +23,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.zero.agent.MainActivity
 import com.zero.agent.R
+import com.zero.agent.accessibility.ZeroAccessibilityService
 import com.zero.agent.voice.ZeroVoiceController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,10 @@ class ZeroFloatingService : Service() {
         const val ACTION_HIDE_OVERLAY = "com.zero.agent.HIDE_OVERLAY"
         const val ACTION_REFRESH_FGS_TYPE = "com.zero.agent.REFRESH_FGS_TYPE"
         const val ACTION_START_AUTO_LISTEN = "com.zero.agent.START_AUTO_LISTEN"
+        const val ACTION_STOP_AUTOPILOT = "com.zero.agent.STOP_AUTOPILOT"
+
+        private val WAKE_REGEX = Regex("(?i)\\b(zero|ziro)\\b[,.:!?\\s]*")
+        private const val ARMED_WINDOW_MS = 10_000L
 
         fun start(context: Context) {
             if (!Settings.canDrawOverlays(context)) return
@@ -75,9 +80,22 @@ class ZeroFloatingService : Service() {
             }
         }
 
+        fun stopAutoPilot(context: Context) {
+            val intent = Intent(context, ZeroFloatingService::class.java).apply {
+                action = ACTION_STOP_AUTOPILOT
+            }
+            runCatching { context.startService(intent) }
+        }
+
         fun stop(context: Context) {
             context.stopService(Intent(context, ZeroFloatingService::class.java))
         }
+    }
+
+    private sealed class WakeResult {
+        data object Ignored : WakeResult()
+        data object ArmedOnly : WakeResult()
+        data class Command(val text: String) : WakeResult()
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -85,23 +103,39 @@ class ZeroFloatingService : Service() {
     private var windowManager: WindowManager? = null
     private var pillView: DynamicIslandPillView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+
+    @Volatile
+    private var autoPilotLoopActive = false
+    @Volatile
     private var isServiceListening = false
+    @Volatile
+    private var armedUntilMs = 0L
+
+    private val nextListenRunnable = Runnable {
+        if (autoPilotLoopActive) {
+            startWakeWordCycle()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        startForegroundWithNotification("Zero Dynamic Island active")
+        startForegroundWithNotification("Zero ready on notch")
         attachNotchOverlay()
 
-        // Service owns Auto-Pilot microphone listening so it survives Home / YouTube switches!
+        // Service owns continuous Auto-Pilot wake-word listening so it survives Home / YouTube switches.
         ZeroOverlayState.onAutoListenRequested = {
-            mainHandler.post { triggerMicListening() }
+            mainHandler.post {
+                if (autoPilotLoopActive) {
+                    scheduleNextWakeCycle(350L)
+                }
+            }
         }
 
         scope.launch {
             ZeroOverlayState.status.collectLatest { status ->
                 pillView?.updateStatus(status)
-                updateNotification(if (status.isActive) status.text else "Zero ready on notch")
+                updateNotification(if (status.isActive) status.text else if (autoPilotLoopActive) "Mic on — say \"Zero\"" else "Zero ready on notch")
             }
         }
         scope.launch {
@@ -109,21 +143,51 @@ class ZeroFloatingService : Service() {
                 pillView?.updateAudioLevel(level)
             }
         }
+        // Live monitor: if Accessibility turns off while Zero/Auto-Pilot is running, alert immediately on the notch.
+        scope.launch {
+            ZeroAccessibilityService.isConnected.collectLatest { connected ->
+                if (!connected) {
+                    ZeroOverlayState.setAccessibilityOff()
+                } else if (ZeroOverlayState.status.value.isAccessibilityOff) {
+                    ZeroOverlayState.setIdle()
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Always refresh foreground service type on Android 14+ in case RECORD_AUDIO was just granted!
         startForegroundWithNotification(
-            if (isServiceListening) "Listening..." else "Zero Dynamic Island active"
+            when {
+                isServiceListening && isWakeArmed() -> "Listening..."
+                autoPilotLoopActive -> "Mic on — say \"Zero\""
+                else -> "Zero ready on notch"
+            }
         )
         when (intent?.action) {
             ACTION_STOP_TASK -> {
+                armedUntilMs = 0L
                 isServiceListening = false
+                mainHandler.removeCallbacks(nextListenRunnable)
                 ZeroVoiceController.stop()
                 ZeroOverlayState.requestStop()
+                if (autoPilotLoopActive) {
+                    // Keep mic alive in passive wake-word standby after cancelling current task.
+                    scheduleNextWakeCycle(700L)
+                }
+            }
+            ACTION_STOP_AUTOPILOT -> {
+                autoPilotLoopActive = false
+                armedUntilMs = 0L
+                isServiceListening = false
+                mainHandler.removeCallbacks(nextListenRunnable)
+                ZeroVoiceController.stop()
+                ZeroOverlayState.setIdle()
             }
             ACTION_HIDE_OVERLAY -> {
+                autoPilotLoopActive = false
+                armedUntilMs = 0L
                 isServiceListening = false
+                mainHandler.removeCallbacks(nextListenRunnable)
                 ZeroVoiceController.stop()
                 getSharedPreferences("zero_prefs", Context.MODE_PRIVATE)
                     .edit().putBoolean("overlay_enabled", false).apply()
@@ -134,52 +198,124 @@ class ZeroFloatingService : Service() {
                 // FGS type already refreshed above.
             }
             ACTION_START_AUTO_LISTEN -> {
-                // Slight delay ensures FGS microphone type upgrade is committed before SpeechRecognizer opens mic.
-                mainHandler.postDelayed({ triggerMicListening() }, 180L)
+                autoPilotLoopActive = true
+                // Start in standby right away (user can say "Zero <command>" anytime).
+                armedUntilMs = 0L
+                scheduleNextWakeCycle(220L)
             }
         }
         return START_STICKY
     }
 
-    private fun triggerMicListening() {
+    private fun isWakeArmed(): Boolean = System.currentTimeMillis() < armedUntilMs
+
+    private fun scheduleNextWakeCycle(delayMs: Long) {
+        mainHandler.removeCallbacks(nextListenRunnable)
+        if (!autoPilotLoopActive) return
+        mainHandler.postDelayed(nextListenRunnable, delayMs)
+    }
+
+    private fun startWakeWordCycle() {
+        if (!autoPilotLoopActive) return
         val hasMic = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasMic) {
+            autoPilotLoopActive = false
             isServiceListening = false
             ZeroOverlayState.setIdle()
             return
         }
         if (isServiceListening) return
-        // Ensure Android 14+ knows this service currently holds microphone foreground type.
-        startForegroundWithNotification("Listening...")
+
+        // Don't interrupt an active thinking/acting step with the mic loop.
+        val cur = ZeroOverlayState.status.value
+        if (cur.isActive && !cur.isListening) {
+            scheduleNextWakeCycle(800L)
+            return
+        }
+
+        startForegroundWithNotification(
+            if (isWakeArmed()) "Listening..." else "Mic on — say \"Zero\""
+        )
         isServiceListening = true
-        ZeroOverlayState.setListening()
 
         ZeroVoiceController.startSilentListening(
             context = this,
             onStart = {
                 isServiceListening = true
-                ZeroOverlayState.setListening()
+                if (isWakeArmed()) {
+                    ZeroOverlayState.setListening()
+                }
             },
             onResult = { spoken ->
                 isServiceListening = false
-                ZeroOverlayState.setActing("Thinking…")
-                ZeroOverlayState.emitSpokenCommand(spoken)
+                when (val wake = parseWakeCommand(spoken)) {
+                    is WakeResult.Command -> {
+                        armedUntilMs = 0L
+                        ZeroOverlayState.setActing("Thinking…")
+                        ZeroOverlayState.emitSpokenCommand(wake.text)
+                        // Resume passive standby after task settles.
+                        scheduleNextWakeCycle(1200L)
+                    }
+                    is WakeResult.ArmedOnly -> {
+                        armedUntilMs = System.currentTimeMillis() + ARMED_WINDOW_MS
+                        ZeroOverlayState.setListening()
+                        scheduleNextWakeCycle(200L)
+                    }
+                    is WakeResult.Ignored -> {
+                        // Ignore speech without "Zero" wake word and keep mic running silently.
+                        if (!isWakeArmed()) {
+                            ZeroOverlayState.setIdle()
+                        }
+                        scheduleNextWakeCycle(320L)
+                    }
+                }
             },
             onError = {
                 isServiceListening = false
-                ZeroOverlayState.setIdle()
+                if (!isWakeArmed()) {
+                    ZeroOverlayState.setIdle()
+                }
+                // Auto-restart silently so the Auto-Pilot microphone never dies permanently.
+                if (autoPilotLoopActive) {
+                    scheduleNextWakeCycle(550L)
+                }
             }
         )
+    }
+
+    private fun parseWakeCommand(spoken: String): WakeResult {
+        val trimmed = spoken.trim()
+        if (trimmed.isEmpty()) return WakeResult.Ignored
+
+        val match = WAKE_REGEX.find(trimmed)
+        if (match != null) {
+            val afterWake = trimmed.substring(match.range.last + 1).trim()
+            return if (afterWake.isNotEmpty()) {
+                WakeResult.Command(afterWake)
+            } else {
+                WakeResult.ArmedOnly
+            }
+        }
+
+        // If user just said "Zero" alone in the previous turn, accept the follow-up command immediately.
+        if (isWakeArmed()) {
+            return WakeResult.Command(trimmed)
+        }
+
+        return WakeResult.Ignored
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
         super.onDestroy()
+        autoPilotLoopActive = false
+        armedUntilMs = 0L
         ZeroOverlayState.onAutoListenRequested = null
+        mainHandler.removeCallbacks(nextListenRunnable)
         isServiceListening = false
         ZeroVoiceController.stop()
         scope.cancel()
@@ -204,8 +340,8 @@ class ZeroFloatingService : Service() {
         }
 
         val params = WindowManager.LayoutParams(
-            (260 * density).toInt(),
-            (96 * density).toInt(),
+            (208 * density).toInt(),
+            (80 * density).toInt(),
             type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -218,10 +354,17 @@ class ZeroFloatingService : Service() {
 
         val view = DynamicIslandPillView(
             context = this,
-            onStopClick = {
+            onOffClick = {
+                autoPilotLoopActive = false
+                armedUntilMs = 0L
                 isServiceListening = false
+                mainHandler.removeCallbacks(nextListenRunnable)
                 ZeroVoiceController.stop()
                 ZeroOverlayState.requestStop()
+                ZeroOverlayState.notifyAutoPilotOff()
+                getSharedPreferences("zero_prefs", Context.MODE_PRIVATE)
+                    .edit().putBoolean("overlay_enabled", false).apply()
+                stopSelf()
             },
             onOpenAppClick = {
                 val launch = Intent(this, MainActivity::class.java).apply {
@@ -229,16 +372,14 @@ class ZeroFloatingService : Service() {
                 }
                 startActivity(launch)
             },
-            onDismissClick = {
-                isServiceListening = false
-                ZeroVoiceController.stop()
-                getSharedPreferences("zero_prefs", Context.MODE_PRIVATE)
-                    .edit().putBoolean("overlay_enabled", false).apply()
-                stopSelf()
+            onAccessibilityClick = {
+                val accIntent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(accIntent)
             }
         )
 
-        // Allow subtle drag to reposition if user holds & moves the notch pill
         var startX = 0
         var startY = 0
         var touchX = 0f
