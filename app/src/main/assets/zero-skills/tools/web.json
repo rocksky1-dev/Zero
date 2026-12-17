@@ -1,0 +1,158 @@
+[
+  {
+    "name": "web_search",
+    "description": "Search the web or open search results.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Search query"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "fetch_page",
+    "description": "Fetch and extract readable text from an HTTPS URL.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "url": {
+          "type": "STRING",
+          "description": "HTTPS URL"
+        }
+      },
+      "required": [
+        "url"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "download_file",
+    "description": "Download a file from an HTTPS URL (requires confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "url": {
+          "type": "STRING",
+          "description": "HTTPS URL"
+        },
+        "filename": {
+          "type": "STRING",
+          "description": "Target filename"
+        }
+      },
+      "required": [
+        "url",
+        "filename"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "translate",
+    "description": "Translate text into target language.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "text": {
+          "type": "STRING",
+          "description": "Text"
+        },
+        "target_lang": {
+          "type": "STRING",
+          "description": "Target language"
+        }
+      },
+      "required": [
+        "text",
+        "target_lang"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "get_weather",
+    "description": "Get current weather for a city.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "city": {
+          "type": "STRING",
+          "description": "City name"
+        }
+      },
+      "required": [
+        "city"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "get_location",
+    "description": "Get current coarse/fine device location.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "navigate_to",
+    "description": "Open Google Maps turn-by-turn navigation to a destination.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "destination": {
+          "type": "STRING",
+          "description": "Address or place name"
+        }
+      },
+      "required": [
+        "destination"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "search_places",
+    "description": "Search nearby places in Google Maps.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Place query"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "share_location",
+    "description": "Share current location (requires confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "recipient": {
+          "type": "STRING",
+          "description": "Recipient"
+        }
+      },
+      "required": [
+        "recipient"
+      ]
+    },
+    "requires_confirmation": true
+  }
+]

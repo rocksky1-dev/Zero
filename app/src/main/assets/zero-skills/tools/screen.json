@@ -1,0 +1,307 @@
+[
+  {
+    "name": "read_screen",
+    "description": "Read the current Android screen Accessibility UI tree with node_ids (e.g. n0, n1), text, contentDescription, clickable/editable flags, and center (x,y) coordinates.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "screenshot",
+    "description": "Capture a screenshot of the current screen (requires Android 11+ / API 30+ Accessibility takeScreenshot).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "tap",
+    "description": "Tap an element by its node_id from read_screen (preferred) or by screen coordinates (x, y).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "node_id": {
+          "type": "STRING",
+          "description": "Node ID from read_screen, e.g. 'n4'"
+        },
+        "x": {
+          "type": "INTEGER",
+          "description": "Fallback X coordinate in pixels"
+        },
+        "y": {
+          "type": "INTEGER",
+          "description": "Fallback Y coordinate in pixels"
+        }
+      },
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "double_tap",
+    "description": "Double-tap an element by node_id or (x, y) coordinates.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "node_id": {
+          "type": "STRING",
+          "description": "Node ID from read_screen"
+        },
+        "x": {
+          "type": "INTEGER",
+          "description": "X coordinate in pixels"
+        },
+        "y": {
+          "type": "INTEGER",
+          "description": "Y coordinate in pixels"
+        }
+      },
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "long_press",
+    "description": "Long-press an element by node_id or (x, y) coordinates.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "node_id": {
+          "type": "STRING",
+          "description": "Node ID from read_screen"
+        },
+        "x": {
+          "type": "INTEGER",
+          "description": "X coordinate in pixels"
+        },
+        "y": {
+          "type": "INTEGER",
+          "description": "Y coordinate in pixels"
+        }
+      },
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "type_text",
+    "description": "Type text into a target input node_id or the currently focused editable field.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "text": {
+          "type": "STRING",
+          "description": "Text to type"
+        },
+        "node_id": {
+          "type": "STRING",
+          "description": "Optional editable node_id from read_screen"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "clear_text",
+    "description": "Clear text from an editable node_id or the currently focused input field.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "node_id": {
+          "type": "STRING",
+          "description": "Optional editable node_id from read_screen"
+        }
+      },
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "scroll",
+    "description": "Scroll the screen or a scrollable container in the given direction.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "direction": {
+          "type": "STRING",
+          "description": "Scroll direction",
+          "enum": [
+            "up",
+            "down",
+            "left",
+            "right"
+          ]
+        }
+      },
+      "required": [
+        "direction"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "swipe",
+    "description": "Perform a custom swipe gesture from (start_x, start_y) to (end_x, end_y).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "start_x": {
+          "type": "INTEGER",
+          "description": "Start X in pixels"
+        },
+        "start_y": {
+          "type": "INTEGER",
+          "description": "Start Y in pixels"
+        },
+        "end_x": {
+          "type": "INTEGER",
+          "description": "End X in pixels"
+        },
+        "end_y": {
+          "type": "INTEGER",
+          "description": "End Y in pixels"
+        },
+        "duration_ms": {
+          "type": "INTEGER",
+          "description": "Gesture duration in ms (default 280)"
+        }
+      },
+      "required": [
+        "start_x",
+        "start_y",
+        "end_x",
+        "end_y"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "drag",
+    "description": "Drag from (start_x, start_y) to (end_x, end_y) with a longer hold.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "start_x": {
+          "type": "INTEGER",
+          "description": "Start X"
+        },
+        "start_y": {
+          "type": "INTEGER",
+          "description": "Start Y"
+        },
+        "end_x": {
+          "type": "INTEGER",
+          "description": "End X"
+        },
+        "end_y": {
+          "type": "INTEGER",
+          "description": "End Y"
+        }
+      },
+      "required": [
+        "start_x",
+        "start_y",
+        "end_x",
+        "end_y"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "pinch_zoom",
+    "description": "Perform a two-finger pinch in or zoom out gesture at the screen center.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "mode": {
+          "type": "STRING",
+          "description": "Zoom direction",
+          "enum": [
+            "in",
+            "out"
+          ]
+        }
+      },
+      "required": [
+        "mode"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "back",
+    "description": "Press the Android system Back button.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "home",
+    "description": "Press the Android system Home button.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "recents",
+    "description": "Open the Android recent apps switcher.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "wait_for",
+    "description": "Wait up to timeout_ms until text appears on screen.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "text": {
+          "type": "STRING",
+          "description": "Text or description to wait for"
+        },
+        "timeout_ms": {
+          "type": "INTEGER",
+          "description": "Max wait time in ms (default 5000)"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "find_on_screen",
+    "description": "Search the current screen UI tree for nodes matching a query string.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Text or contentDescription to match"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "requires_confirmation": false
+  }
+]

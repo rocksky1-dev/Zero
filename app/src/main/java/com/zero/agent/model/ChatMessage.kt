@@ -1,19 +1,22 @@
 package com.zero.agent.model
 
-import java.util.concurrent.atomic.AtomicLong
-
-private val nextMessageId = AtomicLong()
-
-data class ActionStep(
+data class ActionPill(
     val label: String,
-    val done: Boolean = false,
-    val active: Boolean = false
+    val type: String = "action"
+)
+
+data class ThinkingState(
+    val isActive: Boolean = false,
+    val headline: String = "Thinking...",
+    val detail: String = "Planning your request...",
+    val pills: List<ActionPill> = emptyList()
 )
 
 data class ChatMessage(
-    val id: Long = nextMessageId.getAndIncrement(),
+    val id: Long = System.currentTimeMillis(),
     val text: String,
     val isUser: Boolean,
-    val steps: List<ActionStep> = emptyList(),
-    val latencyMs: Long? = null
+    val actionPills: List<ActionPill> = emptyList(),
+    val latencyMs: Long? = null,
+    val animateTyping: Boolean = false
 )

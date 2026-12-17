@@ -32,7 +32,7 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build Release APK
-        run: gradle assembleRelease --no-daemon -Dorg.gradle.jvmargs="-Xmx2048M -XX:MaxMetaspaceSize=512M"
+        run: gradle assembleRelease --no-daemon -PappVersionCode=${{ github.run_number }} -PappVersionName=1.0.${{ github.run_number }} -Dorg.gradle.jvmargs="-Xmx2048M -XX:MaxMetaspaceSize=512M"
 
       - name: Sign Release APK
         run: |
@@ -47,5 +47,8 @@ jobs:
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: Zero v1.0.${{ github.run_number }}
-          body: "Automated signed Release APK build for Zero."
+          body: |
+            - Live Thinking & Acting animation with looping Zero logo
+            - Word-by-word response streaming & gradient thinking bar
+            - Full native phone control from chat and voice
           files: Zero-v1.0.${{ github.run_number }}.apk

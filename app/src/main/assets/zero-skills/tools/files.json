@@ -1,0 +1,341 @@
+[
+  {
+    "name": "list_files",
+    "description": "List files in a directory inside app or shared storage.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "Directory path"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "search_files",
+    "description": "Search files by name pattern.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Filename query"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "file_info",
+    "description": "Get size and modified timestamp of a file.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "File path"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "read_file",
+    "description": "Read UTF-8 text content of a file.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "File path"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "write_file",
+    "description": "Write text to a new file (confirm before overwriting).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "File path"
+        },
+        "content": {
+          "type": "STRING",
+          "description": "Text content"
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "append_file",
+    "description": "Append text to an existing file.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "File path"
+        },
+        "content": {
+          "type": "STRING",
+          "description": "Text to append"
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "create_folder",
+    "description": "Create a directory.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "Folder path"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "copy_file",
+    "description": "Copy a file from source to destination.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "src": {
+          "type": "STRING",
+          "description": "Source path"
+        },
+        "dst": {
+          "type": "STRING",
+          "description": "Destination path"
+        }
+      },
+      "required": [
+        "src",
+        "dst"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "move_file",
+    "description": "Move a file from source to destination.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "src": {
+          "type": "STRING",
+          "description": "Source path"
+        },
+        "dst": {
+          "type": "STRING",
+          "description": "Destination path"
+        }
+      },
+      "required": [
+        "src",
+        "dst"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "rename_file",
+    "description": "Rename a file.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "Current path"
+        },
+        "new_name": {
+          "type": "STRING",
+          "description": "New filename"
+        }
+      },
+      "required": [
+        "path",
+        "new_name"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "delete_file",
+    "description": "Delete a file permanently (requires confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "File path"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "zip_files",
+    "description": "Compress files into a zip archive.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "paths": {
+          "type": "ARRAY",
+          "description": "Source paths"
+        },
+        "out_zip": {
+          "type": "STRING",
+          "description": "Output zip path"
+        }
+      },
+      "required": [
+        "paths",
+        "out_zip"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "unzip",
+    "description": "Extract a zip archive.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "zip_path": {
+          "type": "STRING",
+          "description": "Zip file path"
+        },
+        "out_dir": {
+          "type": "STRING",
+          "description": "Output directory"
+        }
+      },
+      "required": [
+        "zip_path",
+        "out_dir"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "read_pdf",
+    "description": "Extract text from a PDF file.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "PDF path"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "create_pdf",
+    "description": "Create a simple PDF document from text.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "Output PDF path"
+        },
+        "text": {
+          "type": "STRING",
+          "description": "Document text"
+        }
+      },
+      "required": [
+        "path",
+        "text"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "share_file",
+    "description": "Share a file via Android Share sheet.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "File path"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "find_duplicates",
+    "description": "Find duplicate files by size/hash in a directory.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "Directory path"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "storage_usage",
+    "description": "Check available and total device storage.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  }
+]

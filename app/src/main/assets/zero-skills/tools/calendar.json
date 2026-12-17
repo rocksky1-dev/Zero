@@ -1,0 +1,225 @@
+[
+  {
+    "name": "set_alarm",
+    "description": "Set an alarm via Android AlarmClock intent.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "hour": {
+          "type": "INTEGER",
+          "description": "Hour 0-23"
+        },
+        "minute": {
+          "type": "INTEGER",
+          "description": "Minute 0-59"
+        },
+        "label": {
+          "type": "STRING",
+          "description": "Alarm label"
+        }
+      },
+      "required": [
+        "hour",
+        "minute"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "set_timer",
+    "description": "Set a countdown timer via Android AlarmClock intent.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "seconds": {
+          "type": "INTEGER",
+          "description": "Duration in seconds"
+        },
+        "label": {
+          "type": "STRING",
+          "description": "Timer label"
+        }
+      },
+      "required": [
+        "seconds"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "list_events",
+    "description": "List upcoming calendar events from Android CalendarProvider.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "days": {
+          "type": "INTEGER",
+          "description": "Days ahead to check"
+        }
+      },
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "create_event",
+    "description": "Create a calendar event (requires confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "title": {
+          "type": "STRING",
+          "description": "Event title"
+        },
+        "start_iso": {
+          "type": "STRING",
+          "description": "Start ISO datetime"
+        },
+        "end_iso": {
+          "type": "STRING",
+          "description": "End ISO datetime"
+        }
+      },
+      "required": [
+        "title",
+        "start_iso",
+        "end_iso"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "update_event",
+    "description": "Update a calendar event.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "event_id": {
+          "type": "STRING",
+          "description": "Event ID"
+        },
+        "title": {
+          "type": "STRING",
+          "description": "New title"
+        }
+      },
+      "required": [
+        "event_id",
+        "title"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "delete_event",
+    "description": "Delete a calendar event (requires confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "event_id": {
+          "type": "STRING",
+          "description": "Event ID"
+        }
+      },
+      "required": [
+        "event_id"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "set_reminder",
+    "description": "Save a local reminder.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "title": {
+          "type": "STRING",
+          "description": "Reminder text"
+        },
+        "time_iso": {
+          "type": "STRING",
+          "description": "ISO time"
+        }
+      },
+      "required": [
+        "title",
+        "time_iso"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "add_note",
+    "description": "Save a local note.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "title": {
+          "type": "STRING",
+          "description": "Note title"
+        },
+        "body": {
+          "type": "STRING",
+          "description": "Note body"
+        }
+      },
+      "required": [
+        "title",
+        "body"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "search_notes",
+    "description": "Search saved local notes.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Query"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "add_todo",
+    "description": "Add a local to-do item.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "title": {
+          "type": "STRING",
+          "description": "Task title"
+        }
+      },
+      "required": [
+        "title"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "complete_todo",
+    "description": "Mark a local to-do item completed.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "todo_id": {
+          "type": "STRING",
+          "description": "Todo ID"
+        }
+      },
+      "required": [
+        "todo_id"
+      ]
+    },
+    "requires_confirmation": false
+  }
+]

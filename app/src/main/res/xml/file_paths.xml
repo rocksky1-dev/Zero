@@ -1,0 +1,4 @@
+<paths>
+    <cache-path name="updates" path="updates/" />
+    <cache-path name="studio" path="studio/" />
+</paths>

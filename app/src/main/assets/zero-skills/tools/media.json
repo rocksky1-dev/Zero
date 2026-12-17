@@ -1,0 +1,223 @@
+[
+  {
+    "name": "play_media",
+    "description": "Send media play/resume key event.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "pause_media",
+    "description": "Send media pause key event.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "next_track",
+    "description": "Skip to next media track.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "take_photo",
+    "description": "Open camera capture intent.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "record_audio",
+    "description": "Record audio (requires user confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "duration_sec": {
+          "type": "INTEGER",
+          "description": "Max duration"
+        }
+      },
+      "required": []
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "scan_qr",
+    "description": "Scan a QR code using camera.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "ocr_image",
+    "description": "Extract text from an image.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "crop_image",
+    "description": "Crop an image file.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "Image path"
+        },
+        "x": {
+          "type": "INTEGER",
+          "description": "X"
+        },
+        "y": {
+          "type": "INTEGER",
+          "description": "Y"
+        },
+        "w": {
+          "type": "INTEGER",
+          "description": "Width"
+        },
+        "h": {
+          "type": "INTEGER",
+          "description": "Height"
+        }
+      },
+      "required": [
+        "path",
+        "x",
+        "y",
+        "w",
+        "h"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "resize_image",
+    "description": "Resize an image file.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "Image path"
+        },
+        "width": {
+          "type": "INTEGER",
+          "description": "Width"
+        },
+        "height": {
+          "type": "INTEGER",
+          "description": "Height"
+        }
+      },
+      "required": [
+        "path",
+        "width",
+        "height"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "trim_video",
+    "description": "[Server required] Trim a video clip.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "Video path"
+        },
+        "start_sec": {
+          "type": "INTEGER",
+          "description": "Start"
+        },
+        "end_sec": {
+          "type": "INTEGER",
+          "description": "End"
+        }
+      },
+      "required": [
+        "path",
+        "start_sec",
+        "end_sec"
+      ]
+    },
+    "requires_confirmation": false,
+    "server_required": true
+  },
+  {
+    "name": "merge_videos",
+    "description": "[Server required] Merge multiple video clips.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "paths": {
+          "type": "ARRAY",
+          "description": "Video paths"
+        }
+      },
+      "required": [
+        "paths"
+      ]
+    },
+    "requires_confirmation": false,
+    "server_required": true
+  },
+  {
+    "name": "extract_audio",
+    "description": "[Server required] Extract audio track from a video.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "Video path"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "requires_confirmation": false,
+    "server_required": true
+  },
+  {
+    "name": "run_video_script",
+    "description": "[Server required] Run server-side video generation/editing script.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "script": {
+          "type": "STRING",
+          "description": "Script instructions"
+        }
+      },
+      "required": [
+        "script"
+      ]
+    },
+    "requires_confirmation": false,
+    "server_required": true
+  }
+]

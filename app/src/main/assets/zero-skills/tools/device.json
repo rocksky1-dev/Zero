@@ -1,0 +1,224 @@
+[
+  {
+    "name": "battery_status",
+    "description": "Get current battery percentage and charging state.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "network_status",
+    "description": "Get current Wi-Fi/cellular connectivity status.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "device_info",
+    "description": "Get Android model, OS version, and screen resolution.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "set_volume",
+    "description": "Set media/ring/alarm volume percentage (0-100).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "stream": {
+          "type": "STRING",
+          "description": "Audio stream",
+          "enum": [
+            "media",
+            "ring",
+            "alarm"
+          ]
+        },
+        "percent": {
+          "type": "INTEGER",
+          "description": "0 to 100"
+        }
+      },
+      "required": [
+        "stream",
+        "percent"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "set_brightness",
+    "description": "Open brightness settings or adjust window brightness.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "percent": {
+          "type": "INTEGER",
+          "description": "0 to 100"
+        }
+      },
+      "required": [
+        "percent"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "toggle_flashlight",
+    "description": "Turn the camera torch flashlight on or off.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "enabled": {
+          "type": "BOOLEAN",
+          "description": "Torch state"
+        }
+      },
+      "required": [
+        "enabled"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "toggle_dnd",
+    "description": "Toggle Do Not Disturb (requires Notification Policy access).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "enabled": {
+          "type": "BOOLEAN",
+          "description": "DND state"
+        }
+      },
+      "required": [
+        "enabled"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "open_wifi_settings",
+    "description": "Open the Android Wi-Fi settings panel.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "open_bluetooth_settings",
+    "description": "Open the Android Bluetooth settings panel.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "set_wallpaper",
+    "description": "Set wallpaper from an image file (requires confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "image_path": {
+          "type": "STRING",
+          "description": "Image path"
+        }
+      },
+      "required": [
+        "image_path"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "read_notifications",
+    "description": "Read active notifications (requires NotificationListenerService).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false,
+    "android_limitation": "Requires NotificationListenerService enabled."
+  },
+  {
+    "name": "dismiss_notification",
+    "description": "Dismiss a notification by key.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "key": {
+          "type": "STRING",
+          "description": "Notification key"
+        }
+      },
+      "required": [
+        "key"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "reply_notification",
+    "description": "Reply to a notification inline (requires confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "key": {
+          "type": "STRING",
+          "description": "Notification key"
+        },
+        "text": {
+          "type": "STRING",
+          "description": "Reply text"
+        }
+      },
+      "required": [
+        "key",
+        "text"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "get_clipboard",
+    "description": "Read current clipboard text.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "set_clipboard",
+    "description": "Copy text to the Android clipboard.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "text": {
+          "type": "STRING",
+          "description": "Text to copy"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "requires_confirmation": false
+  }
+]

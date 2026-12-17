@@ -1,0 +1,191 @@
+[
+  {
+    "name": "ask_user",
+    "description": "Ask the user a clarifying question and wait for their reply.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "question": {
+          "type": "STRING",
+          "description": "Clear question for the user"
+        }
+      },
+      "required": [
+        "question"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "confirm",
+    "description": "Ask the user for explicit confirmation before a sensitive action.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "summary": {
+          "type": "STRING",
+          "description": "Exact action summary to confirm"
+        }
+      },
+      "required": [
+        "summary"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "finish",
+    "description": "Finish the task and deliver the final answer to the user.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "reply": {
+          "type": "STRING",
+          "description": "Final user-facing summary"
+        }
+      },
+      "required": [
+        "reply"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "remember",
+    "description": "Save a persistent preference or fact in Zero's local memory.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "key": {
+          "type": "STRING",
+          "description": "Memory key"
+        },
+        "value": {
+          "type": "STRING",
+          "description": "Value to remember"
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "recall",
+    "description": "Read a saved fact from Zero's local memory (or list all keys if key is omitted).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "key": {
+          "type": "STRING",
+          "description": "Optional memory key"
+        }
+      },
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "forget",
+    "description": "Delete a saved fact from Zero's local memory.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "key": {
+          "type": "STRING",
+          "description": "Memory key to delete"
+        }
+      },
+      "required": [
+        "key"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "make_plan",
+    "description": "Record a structured step-by-step plan for the current task.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "steps": {
+          "type": "ARRAY",
+          "description": "List of short step strings"
+        }
+      },
+      "required": [
+        "steps"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "schedule_task",
+    "description": "Schedule a future reminder/task prompt locally.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "title": {
+          "type": "STRING",
+          "description": "Task title"
+        },
+        "delay_minutes": {
+          "type": "INTEGER",
+          "description": "Minutes from now"
+        }
+      },
+      "required": [
+        "title",
+        "delay_minutes"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "cancel_task",
+    "description": "Cancel a previously scheduled local task by ID.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "task_id": {
+          "type": "STRING",
+          "description": "Scheduled task ID"
+        }
+      },
+      "required": [
+        "task_id"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "load_skill",
+    "description": "Load tool definitions for another skill category into the current session.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "category": {
+          "type": "STRING",
+          "description": "Skill category name",
+          "enum": [
+            "files",
+            "messaging",
+            "calls",
+            "email",
+            "calendar",
+            "device",
+            "media",
+            "web",
+            "code"
+          ]
+        }
+      },
+      "required": [
+        "category"
+      ]
+    },
+    "requires_confirmation": false
+  }
+]

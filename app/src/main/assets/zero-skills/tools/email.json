@@ -1,0 +1,210 @@
+[
+  {
+    "name": "search_email",
+    "description": "Search emails (requires Gmail/IMAP integration or Accessibility in Gmail app).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Search query"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "requires_confirmation": false,
+    "android_limitation": "Android has no system-wide email DB; uses Gmail UI via Accessibility."
+  },
+  {
+    "name": "read_email",
+    "description": "Read an email thread on screen.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "id": {
+          "type": "STRING",
+          "description": "Email/thread identifier"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "requires_confirmation": false,
+    "android_limitation": "Uses Gmail UI via Accessibility."
+  },
+  {
+    "name": "summarize_inbox",
+    "description": "Summarize visible inbox emails.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false,
+    "android_limitation": "Uses Gmail UI via Accessibility."
+  },
+  {
+    "name": "draft_email",
+    "description": "Open default email app compose screen with pre-filled fields.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "to": {
+          "type": "STRING",
+          "description": "Recipient email"
+        },
+        "subject": {
+          "type": "STRING",
+          "description": "Subject"
+        },
+        "body": {
+          "type": "STRING",
+          "description": "Email body"
+        }
+      },
+      "required": [
+        "to",
+        "subject",
+        "body"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "send_email",
+    "description": "Send an email via compose intent + confirmation.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "to": {
+          "type": "STRING",
+          "description": "Recipient email"
+        },
+        "subject": {
+          "type": "STRING",
+          "description": "Subject"
+        },
+        "body": {
+          "type": "STRING",
+          "description": "Email body"
+        }
+      },
+      "required": [
+        "to",
+        "subject",
+        "body"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "reply_email",
+    "description": "Reply to an email (requires confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "body": {
+          "type": "STRING",
+          "description": "Reply text"
+        }
+      },
+      "required": [
+        "body"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "forward_email",
+    "description": "Forward an email (requires confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "to": {
+          "type": "STRING",
+          "description": "Recipient email"
+        }
+      },
+      "required": [
+        "to"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "archive_email",
+    "description": "Archive the currently open email.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "id": {
+          "type": "STRING",
+          "description": "Email ID"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "label_email",
+    "description": "Apply a label to an email.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "id": {
+          "type": "STRING",
+          "description": "Email ID"
+        },
+        "label": {
+          "type": "STRING",
+          "description": "Label"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "delete_email",
+    "description": "Delete an email (requires confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "id": {
+          "type": "STRING",
+          "description": "Email ID"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "get_attachment",
+    "description": "Download or open an email attachment.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "id": {
+          "type": "STRING",
+          "description": "Attachment ID"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "requires_confirmation": false
+  }
+]

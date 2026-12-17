@@ -1,0 +1,163 @@
+[
+  {
+    "name": "list_apps",
+    "description": "List installed launchable apps on the device, optionally filtered by query.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Optional filter text"
+        }
+      },
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "open_app",
+    "description": "Open an installed Android app by name or package name. Banking/payment apps are blocked by default.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "app_name": {
+          "type": "STRING",
+          "description": "App display name or package name, e.g. 'Settings', 'WhatsApp'"
+        }
+      },
+      "required": [
+        "app_name"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "app_info",
+    "description": "Get version and package details for an installed app.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "package_name": {
+          "type": "STRING",
+          "description": "Android package name"
+        }
+      },
+      "required": [
+        "package_name"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "open_link",
+    "description": "Open an HTTPS/HTTP URL or deep link in the default browser or handler app.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "url": {
+          "type": "STRING",
+          "description": "URL to open"
+        }
+      },
+      "required": [
+        "url"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "share_to",
+    "description": "Open the Android Share sheet with text.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "text": {
+          "type": "STRING",
+          "description": "Text content to share"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "install_app",
+    "description": "Launch Android package installer for a local APK file (requires user confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "apk_path": {
+          "type": "STRING",
+          "description": "Path to APK file"
+        }
+      },
+      "required": [
+        "apk_path"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "uninstall_app",
+    "description": "Request Android system uninstall dialog for an app (requires user confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "package_name": {
+          "type": "STRING",
+          "description": "Package name to uninstall"
+        }
+      },
+      "required": [
+        "package_name"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "open_app_settings",
+    "description": "Open the Android App Info settings screen for a package.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "package_name": {
+          "type": "STRING",
+          "description": "Package name"
+        }
+      },
+      "required": [
+        "package_name"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "recent_apps",
+    "description": "Open the Android Recent Apps screen.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "switch_app",
+    "description": "Switch to another installed app by name or package.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "app_name": {
+          "type": "STRING",
+          "description": "Target app name or package"
+        }
+      },
+      "required": [
+        "app_name"
+      ]
+    },
+    "requires_confirmation": false
+  }
+]

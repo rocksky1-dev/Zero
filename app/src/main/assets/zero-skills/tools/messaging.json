@@ -1,0 +1,192 @@
+[
+  {
+    "name": "find_contact",
+    "description": "Search Android Contacts by name or phone number.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Name or number"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "add_contact",
+    "description": "Open Contacts editor to add a new contact.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "name": {
+          "type": "STRING",
+          "description": "Contact name"
+        },
+        "phone": {
+          "type": "STRING",
+          "description": "Phone number"
+        }
+      },
+      "required": [
+        "name",
+        "phone"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "edit_contact",
+    "description": "Open Contacts editor for an existing contact.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "contact_id": {
+          "type": "STRING",
+          "description": "Contact ID"
+        }
+      },
+      "required": [
+        "contact_id"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "delete_contact",
+    "description": "Delete a contact (requires confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "contact_id": {
+          "type": "STRING",
+          "description": "Contact ID"
+        }
+      },
+      "required": [
+        "contact_id"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "search_messages",
+    "description": "Search local SMS messages.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Search query"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "read_messages",
+    "description": "Read recent SMS messages.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "limit": {
+          "type": "INTEGER",
+          "description": "Max messages to read"
+        }
+      },
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "compose_sms",
+    "description": "Open SMS app pre-filled with recipient and message (does not auto-send).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "number": {
+          "type": "STRING",
+          "description": "Phone number"
+        },
+        "text": {
+          "type": "STRING",
+          "description": "Message body"
+        }
+      },
+      "required": [
+        "number",
+        "text"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "send_sms",
+    "description": "Send an SMS message (requires user confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "number": {
+          "type": "STRING",
+          "description": "Phone number"
+        },
+        "text": {
+          "type": "STRING",
+          "description": "Message body"
+        }
+      },
+      "required": [
+        "number",
+        "text"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "send_whatsapp",
+    "description": "Open WhatsApp chat pre-filled via deep link (requires confirmation; UI tap needed to send).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "phone": {
+          "type": "STRING",
+          "description": "Phone with country code"
+        },
+        "text": {
+          "type": "STRING",
+          "description": "Message text"
+        }
+      },
+      "required": [
+        "phone",
+        "text"
+      ]
+    },
+    "requires_confirmation": true,
+    "android_limitation": "Uses WhatsApp Intent/Accessibility; no silent background API."
+  },
+  {
+    "name": "send_telegram",
+    "description": "Open Telegram share/chat intent (requires confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "username_or_text": {
+          "type": "STRING",
+          "description": "Username or text"
+        }
+      },
+      "required": [
+        "username_or_text"
+      ]
+    },
+    "requires_confirmation": true,
+    "android_limitation": "Uses Telegram Intent/Accessibility; no silent background API."
+  }
+]

@@ -1,0 +1,98 @@
+[
+  {
+    "name": "dial_number",
+    "description": "Open the phone dialer with a number pre-filled (does not start call).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "number": {
+          "type": "STRING",
+          "description": "Phone number"
+        }
+      },
+      "required": [
+        "number"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "place_call",
+    "description": "Place a phone call directly (requires user confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "number": {
+          "type": "STRING",
+          "description": "Phone number"
+        }
+      },
+      "required": [
+        "number"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "call_log",
+    "description": "Read recent call log entries.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "limit": {
+          "type": "INTEGER",
+          "description": "Max entries"
+        }
+      },
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "end_call",
+    "description": "End the active call (Android 9+ ANSWER_PHONE_CALLS).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": true,
+    "android_limitation": "Requires ANSWER_PHONE_CALLS permission."
+  },
+  {
+    "name": "set_speaker",
+    "description": "Toggle speakerphone during a call.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "enabled": {
+          "type": "BOOLEAN",
+          "description": "Speaker on/off"
+        }
+      },
+      "required": [
+        "enabled"
+      ]
+    },
+    "requires_confirmation": false,
+    "android_limitation": "Restricted on Android unless Zero is set as default Dialer (ROLE_DIALER)."
+  },
+  {
+    "name": "mute_call",
+    "description": "Mute or unmute microphone during a call.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "muted": {
+          "type": "BOOLEAN",
+          "description": "Mute on/off"
+        }
+      },
+      "required": [
+        "muted"
+      ]
+    },
+    "requires_confirmation": false,
+    "android_limitation": "Restricted on Android unless Zero is set as default Dialer (ROLE_DIALER)."
+  }
+]

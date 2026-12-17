@@ -1,0 +1,246 @@
+[
+  {
+    "name": "list_project",
+    "description": "List files in a local workspace folder inside app storage.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "Relative folder path"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "read_code",
+    "description": "Read a source code file in local app storage.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "Relative file path"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "search_code",
+    "description": "Search text across local source files.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Search query"
+        }
+      },
+      "required": [
+        "query"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "edit_code",
+    "description": "Apply a small edit to a local source file (requires confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "File path"
+        },
+        "find": {
+          "type": "STRING",
+          "description": "Text to replace"
+        },
+        "replace": {
+          "type": "STRING",
+          "description": "Replacement text"
+        }
+      },
+      "required": [
+        "path",
+        "find",
+        "replace"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "write_code",
+    "description": "Write a local source file (requires confirmation).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "File path"
+        },
+        "content": {
+          "type": "STRING",
+          "description": "File contents"
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ]
+    },
+    "requires_confirmation": true
+  },
+  {
+    "name": "run_in_sandbox",
+    "description": "[Server required] Execute shell/Python code in an isolated Linux sandbox.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "command": {
+          "type": "STRING",
+          "description": "Command to run"
+        }
+      },
+      "required": [
+        "command"
+      ]
+    },
+    "requires_confirmation": false,
+    "server_required": true
+  },
+  {
+    "name": "install_package",
+    "description": "[Server required] Install a programming package/dependency.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "package_name": {
+          "type": "STRING",
+          "description": "Package name"
+        }
+      },
+      "required": [
+        "package_name"
+      ]
+    },
+    "requires_confirmation": false,
+    "server_required": true
+  },
+  {
+    "name": "run_tests",
+    "description": "[Server required] Run project test suite.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "Project path"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "requires_confirmation": false,
+    "server_required": true
+  },
+  {
+    "name": "git_status",
+    "description": "[Server required] Run git status on a remote/desktop repo.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "Repo path"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "requires_confirmation": false,
+    "server_required": true
+  },
+  {
+    "name": "git_diff",
+    "description": "[Server required] Show git diff.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "path": {
+          "type": "STRING",
+          "description": "Repo path"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "requires_confirmation": false,
+    "server_required": true
+  },
+  {
+    "name": "git_commit",
+    "description": "[Server required] Commit changes to git.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "message": {
+          "type": "STRING",
+          "description": "Commit message"
+        }
+      },
+      "required": [
+        "message"
+      ]
+    },
+    "requires_confirmation": true,
+    "server_required": true
+  },
+  {
+    "name": "git_push",
+    "description": "[Server required] Push commits to remote git.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "branch": {
+          "type": "STRING",
+          "description": "Branch name"
+        }
+      },
+      "required": [
+        "branch"
+      ]
+    },
+    "requires_confirmation": true,
+    "server_required": true
+  },
+  {
+    "name": "build_apk",
+    "description": "[Server required] Compile an Android APK via Gradle/JDK.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "variant": {
+          "type": "STRING",
+          "description": "Build variant"
+        }
+      },
+      "required": [
+        "variant"
+      ]
+    },
+    "requires_confirmation": false,
+    "server_required": true
+  }
+]

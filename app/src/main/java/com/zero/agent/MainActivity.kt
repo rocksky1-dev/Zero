@@ -4,25 +4,47 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.drawable.ColorDrawable
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.os.Looper
+import android.os.Handler
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.view.Surface
+import android.view.TextureView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -30,11 +52,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -42,87 +64,171 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import com.zero.agent.accessibility.ZeroAccessibilityService
 import com.zero.agent.agent.ZeroAgentEngine
-import com.zero.agent.model.ActionStep
+import com.zero.agent.model.ActionPill
 import com.zero.agent.model.ChatMessage
+import com.zero.agent.model.ThinkingState
+import com.zero.agent.notifications.ZeroNotificationHelper
+import com.zero.agent.overlay.ZeroFloatingService
+import com.zero.agent.overlay.ZeroOverlayState
+import com.zero.agent.studio.SoundMotionStudioSheet
+import com.zero.agent.updater.UpdateInfo
+import com.zero.agent.updater.VerifyResult
+import com.zero.agent.updater.ZeroUpdater
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 
 private val WarmBg = Color(0xFFF6F6F2)
 private val CardWhite = Color(0xFFFFFFFF)
 private val CharcoalText = Color(0xFF1E1E1C)
 private val MutedText = Color(0xFF7A7974)
 private val CoralOrange = Color(0xFFFF5A36)
+private val CoralSoft = Color(0xFFFFB199)
 private val BorderLight = Color(0xFFE5E4DE)
+private val SyncGreen = Color(0xFF28B463)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val bars = WindowCompat.getInsetsController(window, window.decorView)
         setContent {
             MaterialTheme {
-                var showSplash by rememberSaveable { mutableStateOf(true) }
-                LaunchedEffect(showSplash) {
-                    if (showSplash) {
-                        bars.hide(WindowInsetsCompat.Type.systemBars())
-                    } else {
-                        bars.show(WindowInsetsCompat.Type.systemBars())
-                        window.setBackgroundDrawable(ColorDrawable(0xFFF6F6F2.toInt()))
-                    }
-                }
-                Crossfade(targetState = showSplash, animationSpec = tween(350), label = "splash") { splash ->
-                    if (splash) SplashScreen(onFinished = { showSplash = false }) else ZeroHomeScreen()
-                }
+                ZeroHomeScreen()
             }
         }
     }
+
+    override fun onStart() {
+        super.onStart()
+        ZeroNotificationHelper.isAppInForeground = true
+    }
+
+    override fun onStop() {
+        ZeroNotificationHelper.isAppInForeground = false
+        super.onStop()
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ZeroHomeScreen() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("zero_prefs", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
-    val engine = remember { ZeroAgentEngine() }
+    val engine = remember { ZeroAgentEngine(context.applicationContext) }
+    val updater = remember { ZeroUpdater() }
+    val listState = rememberLazyListState()
 
     var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
+    var updateRepo by remember { mutableStateOf(prefs.getString("update_repo", "") ?: "") }
+    var autoSyncEnabled by remember { mutableStateOf(prefs.getBoolean("auto_sync", true)) }
+    var overlayEnabled by remember { mutableStateOf(prefs.getBoolean("overlay_enabled", false)) }
     var showSettings by remember { mutableStateOf(false) }
+    var showStudio by remember { mutableStateOf(false) }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
+    LaunchedEffect(Unit) {
+        ZeroNotificationHelper.ensureChannel(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    // Auto-start persistent Dynamic Island notch service if permission already granted
+    LaunchedEffect(overlayEnabled) {
+        if (overlayEnabled && Settings.canDrawOverlays(context)) {
+            ZeroFloatingService.start(context)
+        } else if (!overlayEnabled) {
+            ZeroFloatingService.stop(context)
+        }
+    }
+
     var inputText by remember { mutableStateOf("") }
-    var autoPilot by remember { mutableStateOf(true) }
+    var autoPilot by remember { mutableStateOf(false) }
     var screenVision by remember { mutableStateOf(true) }
     var isListening by remember { mutableStateOf(false) }
-    var isThinking by remember { mutableStateOf(false) }
+
+    val thinkingState by engine.thinkingState.collectAsState()
     val accessibilityConnected by ZeroAccessibilityService.isConnected.collectAsState()
+
+    // Confirmation & Ask-User dialogs enforced in Kotlin
+    var confirmRequest by remember { mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null) }
+    var askUserRequest by remember { mutableStateOf<Pair<String, CompletableDeferred<String>>?>(null) }
+    var askUserInput by remember { mutableStateOf("") }
+
+    // Audited Auto-Updater state
+    var pendingUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+    var downloadProgress by remember { mutableStateOf<Float?>(null) }
+    var downloadedText by remember { mutableStateOf("") }
+    var verifiedApk by remember { mutableStateOf<File?>(null) }
+    var updateStatusMsg by remember { mutableStateOf<String?>(null) }
+    var showInstallConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(autoSyncEnabled, updateRepo) {
+        if (autoSyncEnabled && updateRepo.isNotBlank()) {
+            val info = updater.checkForUpdate(updateRepo)
+            if (info != null) pendingUpdate = info
+        }
+    }
 
     val messages = remember {
         mutableStateListOf(
             ChatMessage(
-                text = "Hey! I'm Zero. Tap the cloud icon to toggle Auto-Pilot, or speak/type any command.",
+                text = "Hey! I'm Zero. Type a command in chat or tap Voice—I can control your phone natively in real time.",
                 isUser = false
             )
         )
     }
 
+    LaunchedEffect(messages.size, thinkingState.isActive) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.size - 1)
+        }
+    }
+
     fun sendPrompt(text: String) {
         val trimmed = text.trim()
-        if (trimmed.isEmpty() || isThinking) return
+        if (trimmed.isEmpty() || thinkingState.isActive) return
         messages.add(ChatMessage(text = trimmed, isUser = true))
         inputText = ""
-        isThinking = true
         scope.launch {
-            val res = engine.handleCommand(trimmed, apiKey, autoPilot, screenVision)
+            val res = engine.handleCommand(
+                prompt = trimmed,
+                apiKey = apiKey,
+                autoPilot = autoPilot,
+                includeScreen = screenVision,
+                onConfirmRequired = { summary ->
+                    val def = CompletableDeferred<Boolean>()
+                    confirmRequest = summary to def
+                    def.await()
+                },
+                onAskUserRequired = { question ->
+                    val def = CompletableDeferred<String>()
+                    askUserInput = ""
+                    askUserRequest = question to def
+                    def.await()
+                }
+            )
             messages.add(
                 ChatMessage(
                     text = res.reply,
                     isUser = false,
-                    steps = res.steps.map { ActionStep(it, done = true) },
-                    latencyMs = res.latencyMs
+                    actionPills = res.pills,
+                    latencyMs = res.latencyMs,
+                    animateTyping = !res.stoppedByUser
                 )
             )
-            isThinking = false
         }
     }
 
@@ -130,10 +236,10 @@ fun ZeroHomeScreen() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            startVoiceRecognition(context, onStart = { isListening = true }, onResult = { spoken ->
-                isListening = false
+            startVoiceRecognition(context, onStart = { isListening = true; ZeroOverlayState.setListening() }, onResult = { spoken ->
+                isListening = false; ZeroOverlayState.setIdle()
                 sendPrompt(spoken)
-            }, onError = { isListening = false })
+            }, onError = { isListening = false; ZeroOverlayState.setIdle() })
         }
     }
 
@@ -143,7 +249,7 @@ fun ZeroHomeScreen() {
             .background(WarmBg)
             .windowInsetsPadding(WindowInsets.systemBars)
     ) {
-        // Clean Header: Zero Logo + "Zero" + Settings Gear (No Auto-Pilot Toggle at Top)
+        // Header: Zero Logo + "Zero" + Settings Gear
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -167,28 +273,50 @@ fun ZeroHomeScreen() {
                     color = CharcoalText
                 )
             }
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(CardWhite)
-                    .border(1.dp, BorderLight, CircleShape)
-                    .clickable { showSettings = true },
-                contentAlignment = Alignment.Center
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = "Settings",
-                    tint = CharcoalText,
-                    modifier = Modifier.size(20.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(CardWhite)
+                        .border(1.dp, BorderLight, CircleShape)
+                        .clickable { showStudio = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = "Sound & Motion Studio",
+                        tint = CoralOrange,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(CardWhite)
+                        .border(1.dp, BorderLight, CircleShape)
+                        .clickable { showSettings = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Settings",
+                        tint = CharcoalText,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
 
         HorizontalDivider(color = BorderLight, thickness = 1.dp)
 
-        // Chat Feed
+        // Chat Feed + Live Thinking & Acting Card
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -199,13 +327,11 @@ fun ZeroHomeScreen() {
             items(messages, key = { it.id }) { msg ->
                 ChatBubble(msg)
             }
-            if (isThinking) {
-                item {
-                    Text(
-                        text = "Zero is thinking...",
-                        color = MutedText,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(start = 8.dp)
+            if (thinkingState.isActive) {
+                item(key = "thinking_card") {
+                    ThinkingActingCard(
+                        state = thinkingState,
+                        onStopClick = { engine.stop() }
                     )
                 }
             }
@@ -287,7 +413,7 @@ fun ZeroHomeScreen() {
                     }
                 }
 
-                // Right Controls: Large Transparent Zero Cloud Logo (Auto-Pilot) + Dynamic Voice/Send Button
+                // Right Controls: Large Transparent Zero Cloud Logo (Auto-Pilot) + Dynamic Stop / Send / Voice Button
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -298,35 +424,73 @@ fun ZeroHomeScreen() {
                         modifier = Modifier
                             .size(40.dp)
                             .alpha(if (autoPilot) 1f else 0.35f)
-                            .clickable { autoPilot = !autoPilot }
+                            .clickable {
+                                val next = !autoPilot
+                                autoPilot = next
+                                overlayEnabled = next
+                                prefs.edit().putBoolean("overlay_enabled", next).apply()
+                                if (next) {
+                                    if (!Settings.canDrawOverlays(context)) {
+                                        context.startActivity(
+                                            Intent(
+                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                Uri.parse("package:${context.packageName}")
+                                            )
+                                        )
+                                    } else {
+                                        ZeroFloatingService.start(context)
+                                        ZeroOverlayState.setActing("Auto-Pilot ready")
+                                        // Minimize to Home so user immediately sees the Dynamic Island pill at the notch
+                                        val home = Intent(Intent.ACTION_MAIN).apply {
+                                            addCategory(Intent.CATEGORY_HOME)
+                                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                        }
+                                        context.startActivity(home)
+                                    }
+                                } else {
+                                    ZeroOverlayState.setIdle()
+                                    ZeroFloatingService.stop(context)
+                                }
+                            }
                     )
 
                     val hasText = inputText.isNotBlank()
+                    val isRunning = thinkingState.isActive
                     Box(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(CoralOrange)
+                            .background(if (isRunning) CharcoalText else CoralOrange)
                             .clickable {
-                                if (hasText) {
-                                    sendPrompt(inputText)
-                                } else {
-                                    val perm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
-                                    if (perm == PackageManager.PERMISSION_GRANTED) {
-                                        startVoiceRecognition(context, onStart = { isListening = true }, onResult = { spoken ->
-                                            isListening = false
-                                            sendPrompt(spoken)
-                                        }, onError = { isListening = false })
-                                    } else {
-                                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                when {
+                                    isRunning -> engine.stop()
+                                    hasText -> sendPrompt(inputText)
+                                    else -> {
+                                        val perm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+                                        if (perm == PackageManager.PERMISSION_GRANTED) {
+                                            startVoiceRecognition(context, onStart = { isListening = true; ZeroOverlayState.setListening() }, onResult = { spoken ->
+                                                isListening = false; ZeroOverlayState.setIdle()
+                                                sendPrompt(spoken)
+                                            }, onError = { isListening = false; ZeroOverlayState.setIdle() })
+                                        } else {
+                                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
                                     }
                                 }
                             },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (hasText) Icons.Rounded.ArrowUpward else Icons.Rounded.GraphicEq,
-                            contentDescription = if (hasText) "Send" else "Voice",
+                            imageVector = when {
+                                isRunning -> Icons.Rounded.Stop
+                                hasText -> Icons.Rounded.ArrowUpward
+                                else -> Icons.Rounded.GraphicEq
+                            },
+                            contentDescription = when {
+                                isRunning -> "Stop"
+                                hasText -> "Send"
+                                else -> "Voice"
+                            },
                             tint = Color.White,
                             modifier = Modifier.size(20.dp)
                         )
@@ -334,6 +498,242 @@ fun ZeroHomeScreen() {
                 }
             }
         }
+    }
+
+    // Kotlin-Enforced Safety Confirmation Dialog
+    confirmRequest?.let { (summary, deferred) ->
+        AlertDialog(
+            onDismissRequest = {
+                deferred.complete(false)
+                confirmRequest = null
+            },
+            title = { Text("Confirm Action", fontWeight = FontWeight.Bold) },
+            text = { Text(summary, fontSize = 14.5.sp, color = CharcoalText) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        deferred.complete(true)
+                        confirmRequest = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralOrange)
+                ) {
+                    Text("Confirm", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    deferred.complete(false)
+                    confirmRequest = null
+                }) {
+                    Text("Cancel", color = MutedText)
+                }
+            }
+        )
+    }
+
+    // Ask-User Clarification Dialog
+    askUserRequest?.let { (question, deferred) ->
+        AlertDialog(
+            onDismissRequest = {
+                deferred.complete("Cancelled by user")
+                askUserRequest = null
+            },
+            title = { Text("Zero Needs Input", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(question, fontSize = 14.sp)
+                    OutlinedTextField(
+                        value = askUserInput,
+                        onValueChange = { askUserInput = it },
+                        label = { Text("Your reply") },
+                        singleLine = false
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deferred.complete(askUserInput.ifBlank { "OK" })
+                    askUserRequest = null
+                }) {
+                    Text("Send", color = CoralOrange, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    // In-App Auto-Update Bottom Sheet (HTTPS + Checksum + Signature Verified + Ask Before Install)
+    pendingUpdate?.let { info ->
+        ModalBottomSheet(
+            onDismissRequest = { pendingUpdate = null },
+            containerColor = CardWhite,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 8.dp)
+                    .padding(bottom = 24.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Image(
+                            painter = painterResource(id = R.drawable.zero_logo_orange),
+                            contentDescription = "Zero",
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text("Update Available", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = CharcoalText)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(WarmBg)
+                            .border(1.dp, BorderLight, RoundedCornerShape(50))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "v${info.currentVersion} → v${info.latestVersion}",
+                            fontSize = 12.sp,
+                            color = CharcoalText,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(WarmBg)
+                        .border(1.dp, BorderLight, RoundedCornerShape(50))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(SyncGreen))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Auto-Sync • Active", fontSize = 12.sp, color = CharcoalText)
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = BorderLight, thickness = 1.dp)
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text("What's New", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = CharcoalText)
+                Spacer(modifier = Modifier.height(8.dp))
+                info.changelog.forEach { line ->
+                    Text("•  $line", fontSize = 13.5.sp, color = CharcoalText, modifier = Modifier.padding(vertical = 2.dp))
+                }
+
+                downloadProgress?.let { prog ->
+                    Spacer(modifier = Modifier.height(16.dp))
+                    LinearProgressIndicator(
+                        progress = { prog },
+                        color = CoralOrange,
+                        trackColor = BorderLight,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(50))
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text("Downloading ${(prog * 100).toInt()}% • $downloadedText", fontSize = 12.sp, color = MutedText)
+                }
+
+                updateStatusMsg?.let { status ->
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(status, fontSize = 12.5.sp, color = CharcoalText)
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                Button(
+                    onClick = {
+                        val readyFile = verifiedApk
+                        if (readyFile != null && readyFile.exists()) {
+                            showInstallConfirm = true
+                        } else if (downloadProgress == null) {
+                            downloadProgress = 0f
+                            updateStatusMsg = "Downloading over HTTPS..."
+                            scope.launch {
+                                val file = updater.downloadApk(context, info.downloadUrl) { pct, mb ->
+                                    downloadProgress = pct
+                                    downloadedText = mb
+                                }
+                                if (file != null) {
+                                    when (val verify = updater.verifyDownloadedApk(context, file, info.expectedSha256)) {
+                                        is VerifyResult.Verified -> {
+                                            verifiedApk = file
+                                            downloadProgress = 1f
+                                            updateStatusMsg = "Signature & SHA-256 verified (${verify.sha256.take(12)}...). Ready to install."
+                                        }
+                                        is VerifyResult.Failed -> {
+                                            file.delete()
+                                            downloadProgress = null
+                                            updateStatusMsg = "Blocked: ${verify.reason}"
+                                        }
+                                    }
+                                } else {
+                                    downloadProgress = null
+                                    updateStatusMsg = "Download failed. Please check your HTTPS connection."
+                                }
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CharcoalText),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(50.dp)
+                ) {
+                    Text(
+                        text = if (verifiedApk != null) "Install Update" else if (downloadProgress != null) "Downloading..." else "Download Update",
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp
+                    )
+                }
+
+                TextButton(
+                    onClick = { pendingUpdate = null },
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                ) {
+                    Text("Later", color = MutedText, fontSize = 14.sp)
+                }
+            }
+        }
+    }
+
+    if (showInstallConfirm && verifiedApk != null) {
+        AlertDialog(
+            onDismissRequest = { showInstallConfirm = false },
+            title = { Text("Install Zero Update?", fontWeight = FontWeight.Bold) },
+            text = { Text("The APK signature and SHA-256 checksum are verified. Proceed to system installer?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showInstallConfirm = false
+                        verifiedApk?.let { updater.installApk(context, it) }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralOrange)
+                ) {
+                    Text("Install", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showInstallConfirm = false }) {
+                    Text("Cancel", color = MutedText)
+                }
+            }
+        )
+    }
+
+    if (showStudio) {
+        SoundMotionStudioSheet(apiKey = apiKey, onDismiss = { showStudio = false })
     }
 
     if (showSettings) {
@@ -348,6 +748,72 @@ fun ZeroHomeScreen() {
                         label = { Text("Google AI Studio API Key (Free)") },
                         singleLine = true
                     )
+                    OutlinedTextField(
+                        value = updateRepo,
+                        onValueChange = { updateRepo = it },
+                        label = { Text("Update Channel (owner/repo)") },
+                        singleLine = true
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Auto-Sync Updates", fontSize = 14.sp)
+                        Switch(checked = autoSyncEnabled, onCheckedChange = { autoSyncEnabled = it })
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Dynamic Island Notch Pill", fontSize = 14.sp)
+                        Switch(checked = overlayEnabled, onCheckedChange = { checked ->
+                            overlayEnabled = checked
+                            prefs.edit().putBoolean("overlay_enabled", checked).apply()
+                            if (checked && !Settings.canDrawOverlays(context)) {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        Uri.parse("package:${context.packageName}")
+                                    )
+                                )
+                            } else if (checked) {
+                                ZeroFloatingService.start(context)
+                            } else {
+                                ZeroFloatingService.stop(context)
+                            }
+                        })
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            if (!Settings.canDrawOverlays(context)) {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        Uri.parse("package:${context.packageName}")
+                                    )
+                                )
+                            } else {
+                                val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+                                if (!pm.isIgnoringBatteryOptimizations(context.packageName)) {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                            Uri.parse("package:${context.packageName}")
+                                        )
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            if (!Settings.canDrawOverlays(context)) "Grant Overlay Permission (One-Time)"
+                            else "Keep Alive (Battery Unrestricted)",
+                            color = CharcoalText
+                        )
+                    }
                     Button(
                         onClick = {
                             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -355,15 +821,17 @@ fun ZeroHomeScreen() {
                         colors = ButtonDefaults.buttonColors(containerColor = CoralOrange),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            if (accessibilityConnected) "Accessibility Connected" else "Enable Accessibility Control"
-                        )
+                        Text(if (accessibilityConnected) "Accessibility Connected" else "Enable Accessibility Control")
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    prefs.edit().putString("gemini_api_key", apiKey.trim()).apply()
+                    prefs.edit()
+                        .putString("gemini_api_key", apiKey.trim())
+                        .putString("update_repo", updateRepo.trim())
+                        .putBoolean("auto_sync", autoSyncEnabled)
+                        .apply()
                     showSettings = false
                 }) {
                     Text("Save", color = CoralOrange, fontWeight = FontWeight.Bold)
@@ -374,7 +842,205 @@ fun ZeroHomeScreen() {
 }
 
 @Composable
+private fun ThinkingActingCard(
+    state: ThinkingState,
+    onStopClick: () -> Unit
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "line_flow")
+    val flowOffset by infiniteTransition.animateFloat(
+        initialValue = -120f,
+        targetValue = 260f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1350, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "gradient_y"
+    )
+
+    val flowingBrush = Brush.verticalGradient(
+        colors = listOf(Color(0xFFFFEFEA), CoralSoft, CoralOrange, CoralSoft, Color(0xFFFFEFEA)),
+        startY = flowOffset,
+        endY = flowOffset + 150f
+    )
+
+    Surface(
+        color = CardWhite,
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, BorderLight, RoundedCornerShape(18.dp))
+            .animateContentSize()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    LoopingThinkingLogo(modifier = Modifier.size(30.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
+                    AnimatedContent(
+                        targetState = state.headline,
+                        transitionSpec = {
+                            (fadeIn(tween(220)) + slideInVertically { it / 3 }).togetherWith(fadeOut(tween(150)))
+                        },
+                        label = "headline"
+                    ) { title ->
+                        Text(
+                            text = title,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CharcoalText
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFFFFEFEA))
+                        .border(1.dp, CoralOrange, RoundedCornerShape(50))
+                        .clickable { onStopClick() }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text("Stop", fontSize = 12.sp, color = CoralOrange, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .padding(start = 13.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(2.5.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(50))
+                        .background(flowingBrush)
+                )
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    AnimatedContent(
+                        targetState = state.detail,
+                        transitionSpec = { fadeIn(tween(220)).togetherWith(fadeOut(tween(150))) },
+                        label = "detail"
+                    ) { detailText ->
+                        Text(
+                            text = detailText,
+                            fontSize = 13.5.sp,
+                            color = MutedText,
+                            lineHeight = 19.sp
+                        )
+                    }
+
+                    if (state.pills.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            state.pills.forEach { pill ->
+                                ActionPillChip(pill)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoopingThinkingLogo(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val mediaPlayer = remember { MediaPlayer() }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                if (mediaPlayer.isPlaying) mediaPlayer.stop()
+                mediaPlayer.release()
+            }
+        }
+    }
+
+    AndroidView(
+        factory = { ctx ->
+            TextureView(ctx).apply {
+                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                        runCatching {
+                            val uri = Uri.parse("android.resource://${context.packageName}/${R.raw.zero_thinking_anim}")
+                            mediaPlayer.reset()
+                            mediaPlayer.setDataSource(context, uri)
+                            mediaPlayer.setSurface(Surface(st))
+                            mediaPlayer.isLooping = true
+                            mediaPlayer.setOnPreparedListener { it.start() }
+                            mediaPlayer.prepareAsync()
+                        }
+                    }
+                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
+                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                }
+            }
+        },
+        modifier = modifier.clip(CircleShape)
+    )
+}
+
+@Composable
+private fun ActionPillChip(pill: ActionPill) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(CardWhite)
+            .border(1.dp, BorderLight, RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = if (pill.type == "app") Icons.Rounded.Apps else Icons.Rounded.TouchApp,
+            contentDescription = null,
+            tint = CoralOrange,
+            modifier = Modifier.size(14.dp)
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+            text = pill.label,
+            fontSize = 12.sp,
+            color = CharcoalText,
+            fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+@Composable
 private fun ChatBubble(msg: ChatMessage) {
+    var visibleText by remember(msg.id) {
+        mutableStateOf(if (msg.animateTyping && !msg.isUser) "" else msg.text)
+    }
+
+    LaunchedEffect(msg.id) {
+        if (msg.animateTyping && !msg.isUser) {
+            val words = msg.text.split(" ")
+            val sb = StringBuilder()
+            for (i in words.indices) {
+                if (i > 0) sb.append(" ")
+                sb.append(words[i])
+                visibleText = sb.toString()
+                delay(28L)
+            }
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (msg.isUser) Alignment.End else Alignment.Start
@@ -383,8 +1049,9 @@ private fun ChatBubble(msg: ChatMessage) {
             color = CardWhite,
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier
-                .widthIn(max = 310.dp)
+                .widthIn(max = 315.dp)
                 .border(1.dp, BorderLight, RoundedCornerShape(18.dp))
+                .animateContentSize()
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
                 if (!msg.isUser) {
@@ -396,34 +1063,23 @@ private fun ChatBubble(msg: ChatMessage) {
                             .border(1.dp, BorderLight, RoundedCornerShape(50))
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(CoralOrange)
-                        )
+                        Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(CoralOrange))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Zero • AI Assistant", fontSize = 11.sp, color = MutedText)
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                 }
-                Text(text = msg.text, fontSize = 14.5.sp, color = CharcoalText)
 
-                if (msg.steps.isNotEmpty()) {
+                Text(text = visibleText, fontSize = 14.5.sp, color = CharcoalText, lineHeight = 20.sp)
+
+                if (msg.actionPills.isNotEmpty() && visibleText == msg.text) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(WarmBg)
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        msg.steps.forEach { step ->
-                            Text("✓ ${step.label}", fontSize = 12.5.sp, color = CharcoalText)
-                        }
-                        msg.latencyMs?.let {
-                            Text("${it}ms", fontSize = 11.sp, color = CoralOrange, fontWeight = FontWeight.Medium)
+                        msg.actionPills.forEach { pill ->
+                            ActionPillChip(pill)
                         }
                     }
                 }
@@ -438,28 +1094,85 @@ private fun startVoiceRecognition(
     onResult: (String) -> Unit,
     onError: () -> Unit
 ) {
+    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    val handler = Handler(Looper.getMainLooper())
+    val beepStreams = intArrayOf(
+        AudioManager.STREAM_SYSTEM,
+        AudioManager.STREAM_NOTIFICATION,
+        AudioManager.STREAM_MUSIC
+    )
+    val mutedStreams = mutableListOf<Int>()
+
+    fun muteMicBeep() {
+        val am = audioManager ?: return
+        beepStreams.forEach { stream ->
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    if (!am.isStreamMute(stream)) {
+                        am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
+                        mutedStreams.add(stream)
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    am.setStreamMute(stream, true)
+                    mutedStreams.add(stream)
+                }
+            }
+        }
+    }
+
+    fun restoreMicBeep() {
+        val am = audioManager ?: return
+        mutedStreams.forEach { stream ->
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0)
+                } else {
+                    @Suppress("DEPRECATION")
+                    am.setStreamMute(stream, false)
+                }
+            }
+        }
+        mutedStreams.clear()
+    }
+
     val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
     }
+
     recognizer.setRecognitionListener(object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) { onStart() }
+        override fun onReadyForSpeech(params: Bundle?) {
+            onStart()
+            // Restore audio right after Android finishes its internal start-listening beep window.
+            handler.postDelayed({ restoreMicBeep() }, 450L)
+        }
         override fun onResults(results: Bundle?) {
+            restoreMicBeep()
             val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             val text = matches?.firstOrNull().orEmpty()
             recognizer.destroy()
             if (text.isNotEmpty()) onResult(text) else onError()
         }
         override fun onError(error: Int) {
+            restoreMicBeep()
             recognizer.destroy()
             onError()
         }
         override fun onBeginningOfSpeech() {}
         override fun onRmsChanged(rmsdB: Float) {}
         override fun onBufferReceived(buffer: ByteArray?) {}
-        override fun onEndOfSpeech() {}
+        override fun onEndOfSpeech() {
+            restoreMicBeep()
+        }
         override fun onPartialResults(partialResults: Bundle?) {}
         override fun onEvent(eventType: Int, params: Bundle?) {}
     })
+
+    muteMicBeep()
     recognizer.startListening(intent)
+    // Safety net in case callback never arrives on some OEM ROMs.
+    handler.postDelayed({ restoreMicBeep() }, 2500L)
 }
