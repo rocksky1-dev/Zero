@@ -11,20 +11,13 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.SurfaceTexture
 import android.graphics.SweepGradient
 import android.graphics.Typeface
-import android.media.MediaPlayer
-import android.net.Uri
 import android.text.TextUtils
-import android.transition.AutoTransition
-import android.transition.TransitionManager
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.Surface
-import android.view.TextureView
 import android.view.View
-import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
@@ -34,6 +27,10 @@ import android.widget.TextView
 import com.zero.agent.R
 import kotlin.math.sin
 
+/**
+ * 60fps butter-smooth Dynamic Island pill rendered inside a fixed transparent overlay
+ * container — eliminates all WindowManager resize clipping and frame stuttering.
+ */
 class DynamicIslandPillView(
     context: Context,
     private val onStopClick: () -> Unit,
@@ -47,7 +44,7 @@ class DynamicIslandPillView(
     }
     private val innerGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = dp(5.5f)
+        strokeWidth = dp(5.2f)
     }
     private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val leftGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -68,67 +65,75 @@ class DynamicIslandPillView(
     private var isListeningState = false
     private var isExpandedControls = false
 
-    private val contentColumn: LinearLayout
+    // Smooth animated pill geometry (no WindowManager layout thrashing!)
+    private var currentW = dp(40f)
+    private var currentH = dp(40f)
+    private var widthAnim: ValueAnimator? = null
+    private var heightAnim: ValueAnimator? = null
+
+    private val collapsedSize = dp(40f)
+    private val activeW = dp(212f)
+    private val activeH = dp(42f)
+    private val expandedW = dp(248f)
+    private val expandedH = dp(86f)
+
     private val topRow: LinearLayout
     private val expandedRow: LinearLayout
+    private val logoContainer: FrameLayout
     private val statusText: TextView
     private val waveformView: View
-    private var mediaPlayer: MediaPlayer? = null
-    private val logoTexture: TextureView
-    private val logoFallback: ImageView
+    private val logoIcon: ImageView
+    private var logoSpinAngle = 0f
 
     private val borderAnimator: ValueAnimator = ValueAnimator.ofFloat(0f, 360f).apply {
-        duration = 5200L
+        duration = 1800L
         repeatCount = ValueAnimator.INFINITE
         interpolator = LinearInterpolator()
         addUpdateListener {
-            rotationAngle = it.animatedValue as Float
-            wavePhase += if (isActiveState || isListeningState) 0.22f else 0.05f
-            invalidate()
-            if (waveformView.visibility == VISIBLE) waveformView.invalidate()
+            if (isActiveState || isListeningState) {
+                rotationAngle = it.animatedValue as Float
+                logoSpinAngle = (logoSpinAngle + 2.8f) % 360f
+                logoIcon.rotation = logoSpinAngle
+                wavePhase += 0.22f
+                invalidate()
+                if (waveformView.alpha > 0.02f) waveformView.invalidate()
+            }
         }
     }
 
     init {
         setWillNotDraw(false)
-        clipChildren = true
+        clipChildren = false
         clipToPadding = false
 
-        contentColumn = LinearLayout(context).apply {
+        val contentColumn = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(7f).toInt(), dp(7f).toInt(), dp(7f).toInt(), dp(7f).toInt())
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            layoutParams = LayoutParams(expandedW.toInt(), LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+            setPadding(dp(10f).toInt(), dp(7f).toInt(), dp(10f).toInt(), dp(6f).toInt())
         }
 
-        // Top row starts COLLAPSED (only Zero cloud logo visible at notch when idle)
         topRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(28f).toInt()
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
         }
 
-        val logoContainer = FrameLayout(context).apply {
+        logoContainer = FrameLayout(context).apply {
             layoutParams = LinearLayout.LayoutParams(dp(26f).toInt(), dp(26f).toInt())
         }
 
-        logoFallback = ImageView(context).apply {
+        logoIcon = ImageView(context).apply {
             setImageResource(R.drawable.zero_logo_transparent)
+            scaleType = ImageView.ScaleType.FIT_CENTER
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         }
-
-        logoTexture = TextureView(context).apply {
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
-            isOpaque = false
-            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                    startLoopingLogo(st)
-                }
-                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
-                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
-                override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
-            }
-        }
-        logoContainer.addView(logoFallback)
-        logoContainer.addView(logoTexture)
+        logoContainer.addView(logoIcon)
 
         statusText = TextView(context).apply {
             text = "Zero"
@@ -138,14 +143,9 @@ class DynamicIslandPillView(
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(9f).toInt(), 0, dp(9f).toInt(), 0)
-            visibility = GONE
             alpha = 0f
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                weight = 1f
-            }
+            visibility = GONE
+            layoutParams = LinearLayout.LayoutParams(dp(120f).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
         }
 
         waveformView = object : View(context) {
@@ -153,7 +153,7 @@ class DynamicIslandPillView(
                 super.onDraw(canvas)
                 val barCount = 5
                 val barW = dp(3.0f)
-                val gap = dp(3.2f)
+                val gap = dp(3.0f)
                 val totalW = barCount * barW + (barCount - 1) * gap
                 val startX = (width - totalW) / 2f
                 val cy = height / 2f
@@ -177,8 +177,8 @@ class DynamicIslandPillView(
                 }
             }
         }.apply {
-            visibility = GONE
             alpha = 0f
+            visibility = GONE
             layoutParams = LinearLayout.LayoutParams(dp(32f).toInt(), dp(20f).toInt())
         }
 
@@ -186,12 +186,12 @@ class DynamicIslandPillView(
         topRow.addView(statusText)
         topRow.addView(waveformView)
 
-        // Expanded controls row (shown on user tap)
         expandedRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            alpha = 0f
             visibility = GONE
-            setPadding(0, dp(8f).toInt(), 0, dp(2f).toInt())
+            setPadding(0, dp(10f).toInt(), 0, dp(2f).toInt())
         }
         expandedRow.addView(makeChip("Stop", Color.parseColor("#FF5A36"), Color.WHITE) {
             onStopClick()
@@ -209,13 +209,15 @@ class DynamicIslandPillView(
 
         contentColumn.addView(topRow)
         contentColumn.addView(expandedRow)
-        addView(contentColumn, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        addView(contentColumn)
 
-        minimumWidth = dp(40f).toInt()
-        minimumHeight = dp(40f).toInt()
-
+        updatePillRect()
         setOnClickListener { toggleControls(!isExpandedControls) }
-        borderAnimator.start()
+        // Idle by default: stays calm and still until active or listening.
+    }
+
+    fun getCurrentPillBounds(out: RectF) {
+        out.set(pillRect)
     }
 
     fun updateStatus(status: OverlayStatus) {
@@ -229,14 +231,16 @@ class DynamicIslandPillView(
             statusText.text = "Zero"
         }
 
-        borderAnimator.duration = if (status.isActive || status.isListening) 1800L else 5200L
-        animateIslandState(showPill = showPill, showControls = isExpandedControls)
-
         if (status.isActive || status.isListening) {
-            logoFallback.animate().alpha(0.15f).setDuration(220).start()
+            if (!borderAnimator.isStarted) borderAnimator.start()
         } else {
-            logoFallback.animate().alpha(1f).setDuration(220).start()
+            borderAnimator.cancel()
+            logoIcon.animate().rotation(0f).setDuration(220).start()
+            logoSpinAngle = 0f
+            rotationAngle = 0f
+            invalidate()
         }
+        animateGeometry(showPill = showPill, showControls = isExpandedControls)
     }
 
     private fun toggleControls(expand: Boolean) {
@@ -245,123 +249,139 @@ class DynamicIslandPillView(
         if (expand && !isActiveState && !isListeningState) {
             statusText.text = "Zero"
         }
-        animateIslandState(showPill = showPill, showControls = expand)
+        animateGeometry(showPill = showPill, showControls = expand)
     }
 
-    private fun animateIslandState(showPill: Boolean, showControls: Boolean) {
-        val transition = AutoTransition().apply {
-            duration = 280L
-            interpolator = OvershootInterpolator(0.75f)
+    private fun animateGeometry(showPill: Boolean, showControls: Boolean) {
+        val targetW = when {
+            showControls -> expandedW
+            showPill -> activeW
+            else -> collapsedSize
         }
-        (parent as? ViewGroup)?.let { TransitionManager.beginDelayedTransition(it, transition) }
-            ?: TransitionManager.beginDelayedTransition(this, transition)
+        val targetH = when {
+            showControls -> expandedH
+            showPill -> activeH
+            else -> collapsedSize
+        }
 
-        val padH = if (showPill) dp(12f).toInt() else dp(7f).toInt()
-        val padV = dp(7f).toInt()
-        contentColumn.setPadding(padH, padV, padH, padV)
+        widthAnim?.cancel()
+        heightAnim?.cancel()
+
+        val interp = if (showPill || showControls) OvershootInterpolator(0.55f) else DecelerateInterpolator(1.6f)
+        val dur = if (showPill || showControls) 320L else 240L
+
+        widthAnim = ValueAnimator.ofFloat(currentW, targetW).apply {
+            duration = dur
+            interpolator = interp
+            addUpdateListener {
+                currentW = it.animatedValue as Float
+                updatePillRect()
+                invalidate()
+            }
+            start()
+        }
+        heightAnim = ValueAnimator.ofFloat(currentH, targetH).apply {
+            duration = dur
+            interpolator = interp
+            addUpdateListener {
+                currentH = it.animatedValue as Float
+                updatePillRect()
+                invalidate()
+            }
+            start()
+        }
 
         if (showPill) {
             statusText.visibility = VISIBLE
             waveformView.visibility = VISIBLE
-            statusText.animate().alpha(1f).setDuration(220).start()
-            waveformView.animate().alpha(1f).setDuration(220).start()
+            statusText.animate().alpha(1f).setDuration(200).start()
+            waveformView.animate().alpha(1f).setDuration(200).start()
         } else {
-            statusText.animate().alpha(0f).setDuration(140).withEndAction {
-                if (!isActiveState && !isListeningState && !isExpandedControls) {
-                    statusText.visibility = GONE
-                }
+            statusText.animate().alpha(0f).setDuration(120).withEndAction {
+                if (!isActiveState && !isListeningState && !isExpandedControls) statusText.visibility = GONE
             }.start()
-            waveformView.animate().alpha(0f).setDuration(140).withEndAction {
-                if (!isActiveState && !isListeningState && !isExpandedControls) {
-                    waveformView.visibility = GONE
-                }
+            waveformView.animate().alpha(0f).setDuration(120).withEndAction {
+                if (!isActiveState && !isListeningState && !isExpandedControls) waveformView.visibility = GONE
             }.start()
         }
 
-        expandedRow.visibility = if (showControls) VISIBLE else GONE
-        requestLayout()
-        invalidate()
+        if (showControls) {
+            expandedRow.visibility = VISIBLE
+            expandedRow.animate().alpha(1f).setStartDelay(70).setDuration(180).start()
+        } else {
+            expandedRow.animate().alpha(0f).setStartDelay(0).setDuration(100).withEndAction {
+                if (!isExpandedControls) expandedRow.visibility = GONE
+            }.start()
+        }
     }
 
-    private fun startLoopingLogo(st: SurfaceTexture) {
-        runCatching {
-            val mp = MediaPlayer()
-            val uri = Uri.parse("android.resource://${context.packageName}/${R.raw.zero_thinking_anim_dark}")
-            mp.setDataSource(context, uri)
-            mp.setSurface(Surface(st))
-            mp.isLooping = true
-            mp.setVolume(0f, 0f)
-            mp.setOnPreparedListener {
-                if (isActiveState || isListeningState) logoFallback.alpha = 0f
-                it.start()
-            }
-            mp.prepareAsync()
-            mediaPlayer = mp
+    private fun updatePillRect() {
+        val cx = width / 2f
+        val left = (cx - currentW / 2f).coerceAtLeast(dp(2f))
+        val right = (cx + currentW / 2f).coerceAtMost(width - dp(2f))
+        val top = dp(2f)
+        val bottom = (top + currentH).coerceAtMost(height - dp(2f))
+        pillRect.set(left, top, right, bottom)
+        val radius = ((bottom - top) / 2f).coerceAtMost(dp(22f))
+        clipPath.reset()
+        clipPath.addRoundRect(pillRect, radius, radius, Path.Direction.CW)
+
+        if (width > 0 && height > 0) {
+            bodyPaint.shader = LinearGradient(
+                0f, top, 0f, bottom,
+                intArrayOf(
+                    Color.parseColor("#1C1311"),
+                    Color.parseColor("#0E0908"),
+                    Color.parseColor("#1A100D")
+                ),
+                null, Shader.TileMode.CLAMP
+            )
+            leftGlowPaint.shader = RadialGradient(
+                left + dp(20f), (top + bottom) / 2f, (bottom - top) * 1.15f,
+                intArrayOf(Color.parseColor("#99FF5A1F"), Color.TRANSPARENT),
+                null, Shader.TileMode.CLAMP
+            )
+            rightGlowPaint.shader = RadialGradient(
+                right - dp(20f), (top + bottom) / 2f, (bottom - top) * 1.05f,
+                intArrayOf(Color.parseColor("#88FF6A1A"), Color.TRANSPARENT),
+                null, Shader.TileMode.CLAMP
+            )
+            sheenPaint.shader = LinearGradient(
+                0f, top, 0f, top + (bottom - top) * 0.48f,
+                intArrayOf(Color.parseColor("#42FFFFFF"), Color.TRANSPARENT),
+                null, Shader.TileMode.CLAMP
+            )
+            sweepShader = SweepGradient(
+                cx, (top + bottom) / 2f,
+                intArrayOf(
+                    Color.parseColor("#FF3D00"),
+                    Color.parseColor("#FF8C00"),
+                    Color.parseColor("#FFE4B5"),
+                    Color.parseColor("#FF5A1F"),
+                    Color.parseColor("#3B1206"),
+                    Color.parseColor("#FF3D00")
+                ),
+                floatArrayOf(0f, 0.16f, 0.25f, 0.36f, 0.72f, 1f)
+            )
         }
     }
 
     fun releaseResources() {
         borderAnimator.cancel()
-        runCatching {
-            mediaPlayer?.stop()
-            mediaPlayer?.release()
-        }
-        mediaPlayer = null
+        widthAnim?.cancel()
+        heightAnim?.cancel()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        val inset = dp(2.0f)
-        pillRect.set(inset, inset, w - inset, h - inset)
-        val radius = (h / 2f).coerceAtMost(dp(24f))
-
-        clipPath.reset()
-        clipPath.addRoundRect(pillRect, radius, radius, Path.Direction.CW)
-
-        bodyPaint.shader = LinearGradient(
-            0f, 0f, 0f, h.toFloat(),
-            intArrayOf(
-                Color.parseColor("#1C1311"),
-                Color.parseColor("#0E0908"),
-                Color.parseColor("#1A100D")
-            ),
-            null, Shader.TileMode.CLAMP
-        )
-
-        leftGlowPaint.shader = RadialGradient(
-            dp(22f), h / 2f, h * 1.15f,
-            intArrayOf(Color.parseColor("#99FF5A1F"), Color.TRANSPARENT),
-            null, Shader.TileMode.CLAMP
-        )
-        rightGlowPaint.shader = RadialGradient(
-            w - dp(22f), h / 2f, h * 1.05f,
-            intArrayOf(Color.parseColor("#88FF6A1A"), Color.TRANSPARENT),
-            null, Shader.TileMode.CLAMP
-        )
-        sheenPaint.shader = LinearGradient(
-            0f, 0f, 0f, h * 0.48f,
-            intArrayOf(Color.parseColor("#42FFFFFF"), Color.TRANSPARENT),
-            null, Shader.TileMode.CLAMP
-        )
-
-        sweepShader = SweepGradient(
-            w / 2f, h / 2f,
-            intArrayOf(
-                Color.parseColor("#FF3D00"),
-                Color.parseColor("#FF8C00"),
-                Color.parseColor("#FFE4B5"),
-                Color.parseColor("#FF5A1F"),
-                Color.parseColor("#3B1206"),
-                Color.parseColor("#FF3D00")
-            ),
-            floatArrayOf(0f, 0.16f, 0.25f, 0.36f, 0.72f, 1f)
-        )
+        updatePillRect()
     }
 
     override fun dispatchDraw(canvas: Canvas) {
-        val radius = (height / 2f).coerceAtMost(dp(24f))
+        if (pillRect.isEmpty) updatePillRect()
+        val radius = (pillRect.height() / 2f).coerceAtMost(dp(22f))
 
-        // 1. Glossy obsidian glass body
+        // 1. Glossy obsidian pill body
         canvas.drawRoundRect(pillRect, radius, radius, bodyPaint)
 
         // 2. Warm orange internal edge glows + top specular sheen
@@ -371,19 +391,19 @@ class DynamicIslandPillView(
         if (isActiveState || isListeningState || isExpandedControls) {
             canvas.drawRect(pillRect, rightGlowPaint)
         }
-        canvas.drawRect(pillRect.left, pillRect.top, pillRect.right, pillRect.top + height * 0.45f, sheenPaint)
-        canvas.restore()
+        canvas.drawRect(pillRect.left, pillRect.top, pillRect.right, pillRect.top + pillRect.height() * 0.45f, sheenPaint)
 
-        // 3. Child views (logo, live text, animated waveform, expanded controls)
+        // 3. Child views clipped smoothly inside animated capsule bounds (zero clipping glitches)
         super.dispatchDraw(canvas)
+        canvas.restore()
 
         // 4. Rotating deep-orange glowing border
         sweepShader?.let { shader ->
-            borderMatrix.setRotate(rotationAngle, width / 2f, height / 2f)
+            borderMatrix.setRotate(rotationAngle, pillRect.centerX(), pillRect.centerY())
             shader.setLocalMatrix(borderMatrix)
 
             innerGlowPaint.shader = shader
-            innerGlowPaint.alpha = if (isActiveState || isListeningState) 95 else 50
+            innerGlowPaint.alpha = if (isActiveState || isListeningState) 90 else 50
             canvas.drawRoundRect(pillRect, radius, radius, innerGlowPaint)
 
             borderPaint.shader = shader

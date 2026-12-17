@@ -15,6 +15,7 @@ import android.util.Base64
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.zero.agent.overlay.ZeroCursorOverlay
 import androidx.core.content.FileProvider
 import com.zero.agent.agent.SafetyGuard
 import kotlinx.coroutines.Dispatchers
@@ -152,17 +153,22 @@ class ZeroAccessibilityService : AccessibilityService() {
     }
 
     fun tap(nodeId: String?, x: Int?, y: Int?): Boolean {
+        val coords = resolveCoordinates(nodeId, x, y)
         if (!nodeId.isNullOrBlank()) {
             val node = nodeInfoMap[nodeId]
-            if (node != null && node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                return true
+            if (node != null && node.isClickable) {
+                coords?.let { ZeroCursorOverlay.moveToAndTap(this, it.first, it.second) }
+                if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true
+                }
             }
         }
-        val coords = resolveCoordinates(nodeId, x, y) ?: return false
-        return tapAt(coords.first, coords.second)
+        val finalCoords = coords ?: return false
+        return tapAt(finalCoords.first, finalCoords.second)
     }
 
     fun tapAt(x: Float, y: Float): Boolean {
+        ZeroCursorOverlay.moveToAndTap(this, x.toFloat(), y.toFloat())
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
@@ -180,6 +186,7 @@ class ZeroAccessibilityService : AccessibilityService() {
 
     fun longPress(nodeId: String?, x: Int?, y: Int?): Boolean {
         val coords = resolveCoordinates(nodeId, x, y) ?: return false
+        ZeroCursorOverlay.moveToAndTap(this, coords.first, coords.second)
         val path = Path().apply { moveTo(coords.first, coords.second) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 650L))
@@ -221,6 +228,7 @@ class ZeroAccessibilityService : AccessibilityService() {
     }
 
     fun swipe(startX: Float, startY: Float, endX: Float, endY: Float, durationMs: Long = 280L): Boolean {
+        ZeroCursorOverlay.moveToAndTap(this, startX, startY)
         val path = Path().apply {
             moveTo(startX, startY)
             lineTo(endX, endY)

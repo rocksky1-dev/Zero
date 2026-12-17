@@ -7,6 +7,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,6 +24,14 @@ import java.net.ServerSocket
 import java.net.SocketException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+
+data class TermuxTerminalState(
+    val isVisible: Boolean = false,
+    val isRunning: Boolean = false,
+    val command: String = "",
+    val lines: List<String> = emptyList(),
+    val lastExitCode: Int? = null
+)
 
 data class TermuxResult(
     val ok: Boolean,
@@ -59,6 +70,27 @@ object ZeroTermuxBridge {
         "In Termux, enable external apps once: mkdir -p ~/.termux && echo 'allow-external-apps = true' >> ~/.termux/termux.properties && termux-reload-settings"
 
     private val pending = ConcurrentHashMap<String, CompletableDeferred<TermuxResult>>()
+    @Volatile var externalAppsBlocked: Boolean = false
+    private val commandMutex = Mutex()
+    private var lastCommandText: String = ""
+    private var lastCommandTimeMs: Long = 0L
+
+    private val _terminalState = MutableStateFlow(TermuxTerminalState())
+    val terminalState = _terminalState.asStateFlow()
+
+    fun hideTerminal() {
+        _terminalState.value = _terminalState.value.copy(isVisible = false)
+    }
+
+    fun clearTerminal() {
+        _terminalState.value = TermuxTerminalState(isVisible = false)
+    }
+
+    private fun appendTerminalLine(line: String) {
+        val cur = _terminalState.value
+        val updated = (cur.lines + line).takeLast(120)
+        _terminalState.value = cur.copy(isVisible = true, lines = updated)
+    }
 
     fun isTermuxInstalled(context: Context): Boolean {
         return runCatching {
@@ -88,7 +120,7 @@ object ZeroTermuxBridge {
         context: Context,
         command: String,
         workdir: String = TERMUX_HOME,
-        timeoutMs: Long = 180_000L,
+        timeoutMs: Long = 300_000L,
         onLiveLine: (String) -> Unit = {}
     ): TermuxResult = withContext(Dispatchers.IO) {
         if (!isTermuxInstalled(context)) {
@@ -109,6 +141,36 @@ object ZeroTermuxBridge {
                 errMsg = "Termux RUN_COMMAND permission is not granted yet. Open Android Settings > Apps > Zero > Permissions and allow 'Run commands in Termux environment'."
             )
         }
+
+        val normalizedCmd = command.trim()
+        val nowMs = System.currentTimeMillis()
+        if (normalizedCmd == lastCommandText && (nowMs - lastCommandTimeMs) < 12_000L) {
+            return@withContext TermuxResult(
+                ok = false,
+                stdout = "",
+                stderr = "",
+                exitCode = -2,
+                errMsg = "Skipped duplicate command (already just executed/running). Wait a moment before retrying."
+            )
+        }
+        if (!commandMutex.tryLock()) {
+            return@withContext TermuxResult(
+                ok = false,
+                stdout = "",
+                stderr = "",
+                exitCode = -3,
+                errMsg = "Another Termux command is already running in the background. Wait for it to finish (prevents dpkg lock)."
+            )
+        }
+        lastCommandText = normalizedCmd
+        lastCommandTimeMs = nowMs
+        _terminalState.value = TermuxTerminalState(
+            isVisible = true,
+            isRunning = true,
+            command = normalizedCmd.take(180),
+            lines = listOf("$ ${normalizedCmd.take(140)}"),
+            lastExitCode = null
+        )
 
         val requestId = UUID.randomUUID().toString()
         val token = UUID.randomUUID().toString()
@@ -154,6 +216,7 @@ object ZeroTermuxBridge {
                                         if (liveLines.size >= 200) liveLines.removeAt(0)
                                         liveLines.add(text)
                                     }
+                                    appendTerminalLine(text)
                                     onLiveLine(text)
                                 }
                             }
@@ -211,7 +274,11 @@ object ZeroTermuxBridge {
                     errMsg = "Termux command timed out after ${timeoutMs / 1000}s. Check if allow-external-apps is enabled: $SETUP_HINT"
                 )
 
-            if (!result.ok && result.errMsg.contains("allow-external-apps", ignoreCase = true)) {
+            _terminalState.value = _terminalState.value.copy(isRunning = false, lastExitCode = result.exitCode)
+            if (result.ok) {
+                externalAppsBlocked = false
+            } else if (result.errCode == 2 || result.errMsg.contains("allow-external-apps", ignoreCase = true)) {
+                externalAppsBlocked = true
                 return@withContext result.copy(errMsg = "${result.errMsg}\n$SETUP_HINT")
             }
             return@withContext result
@@ -227,6 +294,9 @@ object ZeroTermuxBridge {
             pending.remove(requestId)
             serverJob?.cancel()
             runCatching { serverSocket?.close() }
+            val cur = _terminalState.value
+            _terminalState.value = cur.copy(isRunning = false)
+            if (commandMutex.isLocked) commandMutex.unlock()
         }
     }
 

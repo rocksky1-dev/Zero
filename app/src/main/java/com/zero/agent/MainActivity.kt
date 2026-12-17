@@ -79,6 +79,9 @@ import com.zero.agent.notifications.ZeroNotificationHelper
 import com.zero.agent.overlay.ZeroFloatingService
 import com.zero.agent.overlay.ZeroOverlayState
 import com.zero.agent.studio.SoundMotionStudioSheet
+import com.zero.agent.termux.TermuxTerminalState
+import com.zero.agent.termux.ZeroTermuxBridge
+import com.zero.agent.voice.ZeroVoiceController
 import com.zero.agent.updater.UpdateInfo
 import com.zero.agent.updater.VerifyResult
 import com.zero.agent.updater.ZeroUpdater
@@ -179,6 +182,7 @@ fun ZeroHomeScreen() {
 
     val thinkingState by engine.thinkingState.collectAsState()
     val accessibilityConnected by ZeroAccessibilityService.isConnected.collectAsState()
+    val terminalState by ZeroTermuxBridge.terminalState.collectAsState()
 
     // Confirmation & Ask-User dialogs enforced in Kotlin
     var confirmRequest by remember { mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null) }
@@ -252,6 +256,29 @@ fun ZeroHomeScreen() {
                     animateTyping = !res.stoppedByUser
                 )
             )
+        }
+    }
+
+    DisposableEffect(Unit) {
+        ZeroOverlayState.onAutoListenRequested = {
+            Handler(Looper.getMainLooper()).post {
+                val perm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+                if (perm == PackageManager.PERMISSION_GRANTED && !isListening) {
+                    startVoiceRecognition(
+                        context,
+                        onStart = { isListening = true; ZeroOverlayState.setListening() },
+                        onResult = { spoken ->
+                            isListening = false
+                            ZeroOverlayState.setIdle()
+                            sendPrompt(spoken)
+                        },
+                        onError = { isListening = false; ZeroOverlayState.setIdle() }
+                    )
+                }
+            }
+        }
+        onDispose {
+            ZeroOverlayState.onAutoListenRequested = null
         }
     }
 
@@ -462,8 +489,16 @@ fun ZeroHomeScreen() {
                                         )
                                     } else {
                                         ZeroFloatingService.start(context)
-                                        ZeroOverlayState.setActing("Auto-Pilot ready")
-                                        // Minimize to Home so user immediately sees the Dynamic Island pill at the notch
+                                        val micOk = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (!micOk) {
+                                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        } else {
+                                            ZeroOverlayState.requestAutoListen()
+                                        }
+                                        // Minimize to Home so user immediately sees the Dynamic Island pill in Listening...
                                         val home = Intent(Intent.ACTION_MAIN).apply {
                                             addCategory(Intent.CATEGORY_HOME)
                                             flags = Intent.FLAG_ACTIVITY_NEW_TASK
@@ -1170,89 +1205,13 @@ private fun startVoiceRecognition(
     onResult: (String) -> Unit,
     onError: () -> Unit
 ) {
-    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    val handler = Handler(Looper.getMainLooper())
-    val beepStreams = intArrayOf(
-        AudioManager.STREAM_SYSTEM,
-        AudioManager.STREAM_NOTIFICATION,
-        AudioManager.STREAM_MUSIC
+    ZeroVoiceController.startSilentListening(
+        context = context,
+        onStart = onStart,
+        onResult = onResult,
+        onError = onError
     )
-    val mutedStreams = mutableListOf<Int>()
-
-    fun muteMicBeep() {
-        val am = audioManager ?: return
-        beepStreams.forEach { stream ->
-            runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    if (!am.isStreamMute(stream)) {
-                        am.adjustStreamVolume(stream, AudioManager.ADJUST_MUTE, 0)
-                        mutedStreams.add(stream)
-                    }
-                } else {
-                    @Suppress("DEPRECATION")
-                    am.setStreamMute(stream, true)
-                    mutedStreams.add(stream)
-                }
-            }
-        }
-    }
-
-    fun restoreMicBeep() {
-        val am = audioManager ?: return
-        mutedStreams.forEach { stream ->
-            runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    am.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0)
-                } else {
-                    @Suppress("DEPRECATION")
-                    am.setStreamMute(stream, false)
-                }
-            }
-        }
-        mutedStreams.clear()
-    }
-
-    val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
-    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-    }
-
-    recognizer.setRecognitionListener(object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) {
-            onStart()
-            // Restore audio right after Android finishes its internal start-listening beep window.
-            handler.postDelayed({ restoreMicBeep() }, 450L)
-        }
-        override fun onResults(results: Bundle?) {
-            restoreMicBeep()
-            val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-            val text = matches?.firstOrNull().orEmpty()
-            recognizer.destroy()
-            if (text.isNotEmpty()) onResult(text) else onError()
-        }
-        override fun onError(error: Int) {
-            restoreMicBeep()
-            recognizer.destroy()
-            onError()
-        }
-        override fun onBeginningOfSpeech() {}
-        override fun onRmsChanged(rmsdB: Float) {}
-        override fun onBufferReceived(buffer: ByteArray?) {}
-        override fun onEndOfSpeech() {
-            restoreMicBeep()
-        }
-        override fun onPartialResults(partialResults: Bundle?) {}
-        override fun onEvent(eventType: Int, params: Bundle?) {}
-    })
-
-    muteMicBeep()
-    recognizer.startListening(intent)
-    // Safety net in case callback never arrives on some OEM ROMs.
-    handler.postDelayed({ restoreMicBeep() }, 2500L)
 }
-
 
 @Composable
 private fun ZeroVideoSplashOverlay(onFinish: () -> Unit) {
@@ -1285,16 +1244,22 @@ private fun ZeroVideoSplashOverlay(onFinish: () -> Unit) {
 
                     fun applyCenterCrop(vw: Int, vh: Int, videoW: Int, videoH: Int) {
                         if (vw <= 0 || vh <= 0 || videoW <= 0 || videoH <= 0) return
-                        val scaleX = videoW.toFloat() / vw.toFloat()
-                        val scaleY = videoH.toFloat() / vh.toFloat()
-                        val maxScale = maxOf(scaleX, scaleY)
-                        val sx = scaleX / maxScale
-                        val sy = scaleY / maxScale
-                        // Invert ratio so video fills entire view (center-crop, zero letterbox bars)
-                        val cropX = maxOf(1f, (vw.toFloat() / vh.toFloat()) / (videoW.toFloat() / videoH.toFloat()))
-                        val cropY = maxOf(1f, (videoW.toFloat() / videoH.toFloat()) / (vw.toFloat() / vh.toFloat()))
+                        // True non-stretching 9:16 fit: preserve exact original aspect ratio inside TextureView.
+                        val viewRatio = vw.toFloat() / vh.toFloat()
+                        val videoRatio = videoW.toFloat() / videoH.toFloat()
+                        val scaleX: Float
+                        val scaleY: Float
+                        if (videoRatio > viewRatio) {
+                            // Video wider than view: keep full width, scale height proportionally
+                            scaleX = 1f
+                            scaleY = viewRatio / videoRatio
+                        } else {
+                            // Video shorter/wider ratio mismatch (tall 20:9 phone vs 9:16 video): keep full height? No, fit width cleanly with zero distortion
+                            scaleX = videoRatio / viewRatio
+                            scaleY = 1f
+                        }
                         val matrix = Matrix()
-                        matrix.setScale(cropX, cropY, vw * 0.5f, vh * 0.5f)
+                        matrix.setScale(scaleX, scaleY, vw * 0.5f, vh * 0.5f)
                         setTransform(matrix)
                     }
 
@@ -1347,5 +1312,95 @@ private fun ZeroVideoSplashOverlay(onFinish: () -> Unit) {
             },
             modifier = Modifier.fillMaxSize()
         )
+    }
+}
+
+
+@Composable
+private fun TermuxMiniTerminalCard(
+    state: TermuxTerminalState,
+    onHide: () -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val latestLine = state.lines.lastOrNull() ?: "Waiting for output…"
+    val statusColor = when {
+        state.isRunning -> CoralOrange
+        state.lastExitCode == 0 -> Color(0xFF28B463)
+        state.lastExitCode != null -> Color(0xFFE74C3C)
+        else -> MutedText
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF161614))
+            .border(1.dp, Color(0xFF2C2C28), RoundedCornerShape(14.dp))
+            .animateContentSize()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(statusColor)
+            )
+            Text(
+                text = if (state.isRunning) "Terminal • Running" else "Terminal • Exit ${state.lastExitCode ?: "-"}",
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = latestLine,
+                color = Color(0xFFB5B4AE),
+                fontSize = 11.sp,
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+                contentDescription = if (expanded) "Collapse" else "Expand",
+                tint = Color(0xFFB5B4AE),
+                modifier = Modifier.size(18.dp)
+            )
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "Hide terminal",
+                tint = Color(0xFFB5B4AE),
+                modifier = Modifier
+                    .size(16.dp)
+                    .clickable { onHide() }
+            )
+        }
+
+        if (expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 90.dp, max = 180.dp)
+                    .background(Color(0xFF0E0E0C))
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                state.lines.forEach { line ->
+                    Text(
+                        text = line,
+                        color = Color(0xFFE6E5DF),
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp
+                    )
+                }
+            }
+        }
     }
 }

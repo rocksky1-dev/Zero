@@ -15,6 +15,13 @@ object ZeroOverlayState {
 
     @Volatile
     var onStopRequested: (() -> Unit)? = null
+    @Volatile
+    var onAutoListenRequested: (() -> Unit)? = null
+
+    fun requestAutoListen() {
+        setListening()
+        onAutoListenRequested?.invoke()
+    }
 
     fun setIdle() {
         _status.value = OverlayStatus(text = "Zero", isActive = false, isListening = false)

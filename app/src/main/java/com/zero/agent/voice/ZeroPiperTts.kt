@@ -39,6 +39,7 @@ object ZeroPiperTts {
             ?.takeIf { it.isNotBlank() } ?: DEFAULT_MODEL_PATH
 
         if (usePiperIfAvailable &&
+            !ZeroTermuxBridge.externalAppsBlocked &&
             ZeroTermuxBridge.isTermuxInstalled(appCtx) &&
             ZeroTermuxBridge.hasRunCommandPermission(appCtx)
         ) {

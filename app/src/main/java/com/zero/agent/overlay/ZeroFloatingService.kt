@@ -85,6 +85,7 @@ class ZeroFloatingService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         scope.cancel()
+        ZeroCursorOverlay.hide()
         detachOverlay()
     }
 
@@ -105,8 +106,8 @@ class ZeroFloatingService : Service() {
         }
 
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            (260 * density).toInt(),
+            (96 * density).toInt(),
             type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
