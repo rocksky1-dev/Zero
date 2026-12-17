@@ -72,8 +72,10 @@ class ZeroAgentEngine(private val context: Context) {
     private val memoryPrefs = context.getSharedPreferences("zero_agent_memory", Context.MODE_PRIVATE)
     private val taskPrefs = context.getSharedPreferences("zero_scheduled_tasks", Context.MODE_PRIVATE)
 
-    // Multi-turn Gemini conversation history
+    // Multi-turn conversation histories (NVIDIA OpenAI-compat + Gemini)
     private val conversationHistory = mutableListOf<JSONObject>()
+    private val openAiHistory = mutableListOf<JSONObject>()
+    @Volatile private var lastApiError: String = "" 
 
     @Volatile
     private var activeCall: Call? = null
@@ -97,6 +99,7 @@ class ZeroAgentEngine(private val context: Context) {
 
     fun clearHistory() {
         conversationHistory.clear()
+        openAiHistory.clear()
     }
 
     private fun updateThinking(
@@ -125,6 +128,11 @@ class ZeroAgentEngine(private val context: Context) {
         apiKey: String,
         autoPilot: Boolean,
         includeScreen: Boolean,
+        provider: String = "nvidia",
+        nvidiaApiKey: String = "",
+        nvidiaModel: String = "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        langSmithApiKey: String = "",
+        langSmithProject: String = "zero-agent",
         onConfirmRequired: suspend (String) -> Boolean,
         onAskUserRequired: suspend (String) -> String
     ): AgentResult = coroutineScope {
@@ -157,9 +165,22 @@ class ZeroAgentEngine(private val context: Context) {
                     }
                 }
 
-                if (apiKey.isBlank()) {
+                val activeProvider = if (provider.equals("gemini", ignoreCase = true)) "gemini" else "nvidia"
+                val activeModel = if (activeProvider == "nvidia") {
+                    nvidiaModel.trim().ifBlank { "nvidia/nemotron-3.5-super-vl-120b-a12b" }
+                } else {
+                    "gemini-2.5-flash"
+                }
+                if (activeProvider == "nvidia" && nvidiaApiKey.isBlank()) {
                     return@withContext AgentResult(
-                        "Add your free Google AI Studio API key in Settings (top-right gear) so Zero can run the Gemini function-calling agent.",
+                        "Add your NVIDIA API key (nvapi-...) in Settings (top-right gear) to use $activeModel.",
+                        emptyList(),
+                        System.currentTimeMillis() - start
+                    )
+                }
+                if (activeProvider == "gemini" && apiKey.isBlank()) {
+                    return@withContext AgentResult(
+                        "Add your Google AI Studio API key in Settings (top-right gear) so Zero can run Gemini.",
                         emptyList(),
                         System.currentTimeMillis() - start
                     )
@@ -198,41 +219,140 @@ class ZeroAgentEngine(private val context: Context) {
                     appendLine("When the user asks for latest WhatsApp, Gmail, Telegram, Instagram, SMS, or any app messages/notifications, stay on the chat page and read them silently in background via read_notifications (do NOT open those apps unless explicitly asked). Report live activity clearly.")
                 }
 
+                val runStartIso = LangSmithTracer.nowIsoUtc()
+                val graph = AgentGraphState(
+                    runId = LangSmithTracer.newRunId(),
+                    prompt = prompt,
+                    provider = activeProvider,
+                    model = activeModel,
+                    maxSteps = MAX_STEPS
+                )
+                graph.transition(AgentNode.PLAN, activeProvider)
+                lastApiError = ""
+
+                // Seed OpenAI-compatible history for NVIDIA NIM
+                openAiHistory.add(JSONObject().put("role", "user").put("content", prompt))
+                if (openAiHistory.size > 40) {
+                    repeat(openAiHistory.size - 40) { openAiHistory.removeAt(0) }
+                }
+
                 var finalReply = "Done."
 
                 for (step in 1..MAX_STEPS) {
-                    if (!isActive) throw CancellationException("Stopped by user")
+                    if (!isActive) {
+                        graph.transition(AgentNode.STOPPED, "cancelled")
+                        throw CancellationException("Stopped by user")
+                    }
+                    graph.step = step
+                    graph.transition(AgentNode.CALL_MODEL, "step_$step")
 
+                    val providerLabel = if (activeProvider == "nvidia") "NVIDIA NIM ($activeModel)" else "Gemini"
                     updateThinking(
                         headline = if (step == 1) "Thinking & planning" else "Step $step of $MAX_STEPS",
-                        detail = "Calling Gemini with ${skillRegistry.getLoadedCategories().joinToString(", ")} tools...",
+                        detail = "Calling $providerLabel with ${skillRegistry.getLoadedCategories().joinToString(", ")} tools...",
                         pills = pills.toList()
                     )
 
-                    val modelMessage = callGeminiFunctionCalling(apiKey, systemInstruction)
-                        ?: return@withContext AgentResult(
-                            "Could not reach Gemini API after retries. Please check your connection or API key.",
-                            pills.toList(),
-                            System.currentTimeMillis() - start
-                        )
-
-                    conversationHistory.add(modelMessage)
-
-                    val parts = modelMessage.optJSONArray("parts") ?: JSONArray()
+                    val llmStartIso = LangSmithTracer.nowIsoUtc()
                     val functionCalls = mutableListOf<JSONObject>()
                     val textParts = mutableListOf<String>()
 
-                    for (i in 0 until parts.length()) {
-                        val p = parts.getJSONObject(i)
-                        if (p.has("functionCall")) {
-                            functionCalls.add(p.getJSONObject("functionCall"))
-                        } else if (p.has("text")) {
-                            textParts.add(p.getString("text"))
+                    if (activeProvider == "nvidia") {
+                        val assistantMsg = callNvidiaNim(nvidiaApiKey.trim(), activeModel, systemInstruction)
+                        val llmEndIso = LangSmithTracer.nowIsoUtc()
+                        if (assistantMsg == null) {
+                            val errDetail = lastApiError.ifBlank { "Unknown network or API error." }
+                            LangSmithTracer.logLlmRun(
+                                apiKey = langSmithApiKey,
+                                project = langSmithProject,
+                                parentRunId = graph.runId,
+                                model = activeModel,
+                                startTime = llmStartIso,
+                                endTime = llmEndIso,
+                                messages = JSONArray(openAiHistory),
+                                assistantReply = "",
+                                error = errDetail
+                            )
+                            LangSmithTracer.logChainRun(
+                                apiKey = langSmithApiKey,
+                                project = langSmithProject,
+                                runId = graph.runId,
+                                name = "ZeroAgentGraph",
+                                startTime = runStartIso,
+                                endTime = llmEndIso,
+                                inputs = JSONObject().put("prompt", prompt).put("provider", activeProvider),
+                                error = errDetail
+                            )
+                            return@withContext AgentResult(
+                                "NVIDIA API error: $errDetail",
+                                pills.toList(),
+                                System.currentTimeMillis() - start
+                            )
                         }
+                        openAiHistory.add(assistantMsg)
+                        val contentText = assistantMsg.optString("content", "").trim()
+                        if (contentText.isNotEmpty() && contentText != "null") {
+                            textParts.add(contentText)
+                        }
+                        val tcArr = assistantMsg.optJSONArray("tool_calls") ?: JSONArray()
+                        for (i in 0 until tcArr.length()) {
+                            val tc = tcArr.getJSONObject(i)
+                            val fn = tc.optJSONObject("function") ?: continue
+                            val argsStr = fn.optString("arguments", "{}")
+                            val parsedArgs = runCatching { JSONObject(argsStr) }.getOrDefault(JSONObject())
+                            functionCalls.add(JSONObject().apply {
+                                put("id", tc.optString("id", "call_${step}_$i"))
+                                put("name", fn.optString("name"))
+                                put("args", parsedArgs)
+                            })
+                        }
+                        LangSmithTracer.logLlmRun(
+                            apiKey = langSmithApiKey,
+                            project = langSmithProject,
+                            parentRunId = graph.runId,
+                            model = activeModel,
+                            startTime = llmStartIso,
+                            endTime = llmEndIso,
+                            messages = JSONArray(openAiHistory),
+                            assistantReply = contentText
+                        )
+                    } else {
+                        val modelMessage = callGeminiFunctionCalling(apiKey, systemInstruction)
+                        val llmEndIso = LangSmithTracer.nowIsoUtc()
+                        if (modelMessage == null) {
+                            val errDetail = lastApiError.ifBlank { "Check your connection or Gemini API key." }
+                            return@withContext AgentResult(
+                                "Gemini API error: $errDetail",
+                                pills.toList(),
+                                System.currentTimeMillis() - start
+                            )
+                        }
+                        conversationHistory.add(modelMessage)
+                        val parts = modelMessage.optJSONArray("parts") ?: JSONArray()
+                        for (i in 0 until parts.length()) {
+                            val p = parts.getJSONObject(i)
+                            if (p.has("functionCall")) {
+                                functionCalls.add(p.getJSONObject("functionCall"))
+                            } else if (p.has("text")) {
+                                textParts.add(p.getString("text"))
+                            }
+                        }
+                        LangSmithTracer.logLlmRun(
+                            apiKey = langSmithApiKey,
+                            project = langSmithProject,
+                            parentRunId = graph.runId,
+                            model = activeModel,
+                            startTime = llmStartIso,
+                            endTime = llmEndIso,
+                            messages = JSONArray(conversationHistory),
+                            assistantReply = textParts.joinToString("\n")
+                        )
                     }
 
+                    graph.transition(AgentNode.ROUTE, "${functionCalls.size}_tools")
                     if (functionCalls.isEmpty()) {
                         finalReply = textParts.joinToString("\n").ifBlank { "Completed." }
+                        graph.transition(AgentNode.RESPOND, "final")
                         break
                     }
 
@@ -257,6 +377,9 @@ class ZeroAgentEngine(private val context: Context) {
                             ZeroOverlayState.setActing(toolName.replace('_', ' '))
                         }
 
+                        graph.transition(AgentNode.SAFETY_GATE, toolName)
+                        val toolStartIso = LangSmithTracer.nowIsoUtc()
+                        graph.transition(AgentNode.EXECUTE_TOOL, toolName)
                         val toolResultJson = executeToolSafely(
                             toolName = toolName,
                             args = args,
@@ -265,33 +388,68 @@ class ZeroAgentEngine(private val context: Context) {
                             onConfirmRequired = onConfirmRequired,
                             onAskUserRequired = onAskUserRequired
                         )
+                        val toolEndIso = LangSmithTracer.nowIsoUtc()
+                        LangSmithTracer.logToolRun(
+                            apiKey = langSmithApiKey,
+                            project = langSmithProject,
+                            parentRunId = graph.runId,
+                            toolName = toolName,
+                            startTime = toolStartIso,
+                            endTime = toolEndIso,
+                            args = args,
+                            result = toolResultJson,
+                            error = if (!toolResultJson.optBoolean("ok", true)) toolResultJson.optString("error") else null
+                        )
+                        graph.transition(AgentNode.OBSERVE, toolName)
 
                         if (toolName == "finish") {
                             finalReply = args.optString("reply", "Done.")
                             shouldFinish = true
                         }
 
-                        responseParts.put(
+                        if (activeProvider == "nvidia") {
+                            openAiHistory.add(
+                                JSONObject().apply {
+                                    put("role", "tool")
+                                    put("tool_call_id", fc.optString("id", "call_${step}"))
+                                    put("content", toolResultJson.toString())
+                                }
+                            )
+                        } else {
+                            responseParts.put(
+                                JSONObject().apply {
+                                    put("functionResponse", JSONObject().apply {
+                                        put("name", toolName)
+                                        put("response", JSONObject().put("result", toolResultJson))
+                                    })
+                                }
+                            )
+                        }
+                    }
+
+                    if (activeProvider == "gemini" && responseParts.length() > 0) {
+                        conversationHistory.add(
                             JSONObject().apply {
-                                put("functionResponse", JSONObject().apply {
-                                    put("name", toolName)
-                                    put("response", JSONObject().put("result", toolResultJson))
-                                })
+                                put("role", "user")
+                                put("parts", responseParts)
                             }
                         )
                     }
-
-                    conversationHistory.add(
-                        JSONObject().apply {
-                            put("role", "user")
-                            put("parts", responseParts)
-                        }
-                    )
 
                     if (shouldFinish) break
                     delay(280)
                 }
 
+                LangSmithTracer.logChainRun(
+                    apiKey = langSmithApiKey,
+                    project = langSmithProject,
+                    runId = graph.runId,
+                    name = "ZeroAgentGraph",
+                    startTime = runStartIso,
+                    endTime = LangSmithTracer.nowIsoUtc(),
+                    inputs = JSONObject().put("prompt", prompt).put("provider", activeProvider).put("model", activeModel),
+                    outputs = JSONObject().put("reply", finalReply).put("trace", JSONArray(graph.trace))
+                )
                 val totalMs = System.currentTimeMillis() - start
                 val lastAction = pills.lastOrNull()?.label
                 val notifTitle = if (lastAction != null) "$lastAction complete" else "Task complete"
@@ -599,8 +757,12 @@ class ZeroAgentEngine(private val context: Context) {
                 activeCall = call
                 val result = runCatching {
                     call.execute().use { resp ->
-                        if (!resp.isSuccessful) return@use null
-                        val json = JSONObject(resp.body?.string().orEmpty())
+                        val bodyStr = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            lastApiError = "HTTP ${resp.code} ($model): ${bodyStr.take(180)}"
+                            return@use null
+                        }
+                        val json = JSONObject(bodyStr)
                         json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")
                     }
                 }.getOrNull()
@@ -661,5 +823,63 @@ class ZeroAgentEngine(private val context: Context) {
             }
             else -> null
         }
+    }
+
+    private suspend fun callNvidiaNim(
+        nvidiaApiKey: String,
+        model: String,
+        systemInstruction: String
+    ): JSONObject? {
+        val messages = JSONArray().apply {
+            put(JSONObject().put("role", "system").put("content", systemInstruction))
+            openAiHistory.forEach { put(it) }
+        }
+        val payload = JSONObject().apply {
+            put("model", model)
+            put("messages", messages)
+            put("tools", skillRegistry.getOpenAiToolsArray())
+            put("tool_choice", "auto")
+            put("temperature", 0.5)
+            put("max_tokens", 2048)
+            put("stream", false)
+        }
+        val url = "https://integrate.api.nvidia.com/v1/chat/completions"
+
+        repeat(2) { attempt ->
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $nvidiaApiKey")
+                .header("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+
+            val call = client.newCall(req)
+            activeCall = call
+            val result = try {
+                call.execute().use { resp ->
+                    val bodyStr = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        lastApiError = "HTTP ${resp.code} ($model): ${bodyStr.take(220)}"
+                        null
+                    } else {
+                        val json = JSONObject(bodyStr)
+                        json.optJSONArray("choices")
+                            ?.optJSONObject(0)
+                            ?.optJSONObject("message")
+                            ?: run {
+                                lastApiError = "Empty choices from NVIDIA API."
+                                null
+                            }
+                    }
+                }
+            } catch (e: Exception) {
+                lastApiError = e.message ?: "Network error calling NVIDIA API."
+                null
+            }
+
+            if (result != null) return result
+            if (attempt == 0) delay(400)
+        }
+        return null
     }
 }

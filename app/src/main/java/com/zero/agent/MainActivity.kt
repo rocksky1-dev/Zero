@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
+import androidx.core.view.WindowCompat
+import androidx.compose.foundation.verticalScroll
+import android.graphics.Matrix
 import android.media.MediaPlayer
 import android.os.Looper
 import android.os.Handler
@@ -96,6 +99,9 @@ private val SyncGreen = Color(0xFF28B463)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
         setContent {
             MaterialTheme {
                 var showSplash by remember { mutableStateOf(true) }
@@ -130,7 +136,12 @@ fun ZeroHomeScreen() {
     val updater = remember { ZeroUpdater() }
     val listState = rememberLazyListState()
 
+    var aiProvider by remember { mutableStateOf(prefs.getString("ai_provider", "nvidia") ?: "nvidia") }
+    var nvidiaApiKey by remember { mutableStateOf(prefs.getString("nvidia_api_key", "") ?: "") }
+    var nvidiaModel by remember { mutableStateOf(prefs.getString("nvidia_model", "nvidia/nemotron-3.5-super-vl-120b-a12b") ?: "nvidia/nemotron-3.5-super-vl-120b-a12b") }
     var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
+    var langSmithApiKey by remember { mutableStateOf(prefs.getString("langsmith_api_key", "") ?: "") }
+    var langSmithProject by remember { mutableStateOf(prefs.getString("langsmith_project", "zero-agent") ?: "zero-agent") }
     var updateRepo by remember { mutableStateOf(prefs.getString("update_repo", "") ?: "") }
     var autoSyncEnabled by remember { mutableStateOf(prefs.getBoolean("auto_sync", true)) }
     var overlayEnabled by remember { mutableStateOf(prefs.getBoolean("overlay_enabled", false)) }
@@ -215,6 +226,11 @@ fun ZeroHomeScreen() {
                 apiKey = apiKey,
                 autoPilot = autoPilot,
                 includeScreen = screenVision,
+                provider = aiProvider,
+                nvidiaApiKey = nvidiaApiKey,
+                nvidiaModel = nvidiaModel,
+                langSmithApiKey = langSmithApiKey,
+                langSmithProject = langSmithProject,
                 onConfirmRequired = { summary ->
                     val def = CompletableDeferred<Boolean>()
                     confirmRequest = summary to def
@@ -748,11 +764,59 @@ fun ZeroHomeScreen() {
             onDismissRequest = { showSettings = false },
             title = { Text("Zero Settings", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("AI Provider", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MutedText)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("nvidia" to "NVIDIA NIM", "gemini" to "Gemini").forEach { (id, label) ->
+                            val sel = aiProvider == id
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (sel) CoralOrange else WarmBg)
+                                    .border(1.dp, if (sel) CoralOrange else BorderLight, RoundedCornerShape(10.dp))
+                                    .clickable { aiProvider = id }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (sel) Color.White else CharcoalText)
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = nvidiaApiKey,
+                        onValueChange = { nvidiaApiKey = it },
+                        label = { Text("NVIDIA API Key (nvapi-...)") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = nvidiaModel,
+                        onValueChange = { nvidiaModel = it },
+                        label = { Text("NVIDIA Model ID") },
+                        singleLine = true
+                    )
                     OutlinedTextField(
                         value = apiKey,
                         onValueChange = { apiKey = it },
-                        label = { Text("Google AI Studio API Key (Free)") },
+                        label = { Text("Google AI Studio API Key (Optional)") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = langSmithApiKey,
+                        onValueChange = { langSmithApiKey = it },
+                        label = { Text("LangSmith API Key (Optional Tracing)") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = langSmithProject,
+                        onValueChange = { langSmithProject = it },
+                        label = { Text("LangSmith Project") },
                         singleLine = true
                     )
                     OutlinedTextField(
@@ -835,7 +899,12 @@ fun ZeroHomeScreen() {
             confirmButton = {
                 TextButton(onClick = {
                     prefs.edit()
+                        .putString("ai_provider", aiProvider)
+                        .putString("nvidia_api_key", nvidiaApiKey.trim())
+                        .putString("nvidia_model", nvidiaModel.trim().ifBlank { "nvidia/nemotron-3.5-super-vl-120b-a12b" })
                         .putString("gemini_api_key", apiKey.trim())
+                        .putString("langsmith_api_key", langSmithApiKey.trim())
+                        .putString("langsmith_project", langSmithProject.trim().ifBlank { "zero-agent" })
                         .putString("update_repo", updateRepo.trim())
                         .putBoolean("auto_sync", autoSyncEnabled)
                         .apply()
@@ -1187,7 +1256,6 @@ private fun startVoiceRecognition(
 
 @Composable
 private fun ZeroVideoSplashOverlay(onFinish: () -> Unit) {
-    val context = LocalContext.current
     var finished by remember { mutableStateOf(false) }
 
     fun dismiss() {
@@ -1197,9 +1265,9 @@ private fun ZeroVideoSplashOverlay(onFinish: () -> Unit) {
         }
     }
 
-    // Safety net in case an OEM ROM fails to emit MediaPlayer completion callback.
+    // Safety net in case an OEM ROM skips MediaPlayer completion callback.
     LaunchedEffect(Unit) {
-        delay(3600L)
+        delay(3800L)
         dismiss()
     }
 
@@ -1211,28 +1279,69 @@ private fun ZeroVideoSplashOverlay(onFinish: () -> Unit) {
     ) {
         AndroidView(
             factory = { ctx ->
-                VideoView(ctx).apply {
-                    val uri = Uri.parse("android.resource://${ctx.packageName}/${R.raw.zero_splash}")
-                    setVideoURI(uri)
-                    setOnPreparedListener { mp ->
-                        mp.isLooping = false
-                        // Scale video to fill entire screen cleanly without black bars.
-                        val videoRatio = mp.videoWidth.toFloat() / mp.videoHeight.coerceAtLeast(1).toFloat()
-                        val screenRatio = width.toFloat() / height.coerceAtLeast(1).toFloat()
-                        if (videoRatio > 0f && screenRatio > 0f) {
-                            val scaleX = videoRatio / screenRatio
-                            if (scaleX >= 1f) {
-                                this.scaleX = scaleX
-                            } else {
-                                this.scaleY = 1f / scaleX
+                TextureView(ctx).apply {
+                    isOpaque = false
+                    var player: MediaPlayer? = null
+
+                    fun applyCenterCrop(vw: Int, vh: Int, videoW: Int, videoH: Int) {
+                        if (vw <= 0 || vh <= 0 || videoW <= 0 || videoH <= 0) return
+                        val scaleX = videoW.toFloat() / vw.toFloat()
+                        val scaleY = videoH.toFloat() / vh.toFloat()
+                        val maxScale = maxOf(scaleX, scaleY)
+                        val sx = scaleX / maxScale
+                        val sy = scaleY / maxScale
+                        // Invert ratio so video fills entire view (center-crop, zero letterbox bars)
+                        val cropX = maxOf(1f, (vw.toFloat() / vh.toFloat()) / (videoW.toFloat() / videoH.toFloat()))
+                        val cropY = maxOf(1f, (videoW.toFloat() / videoH.toFloat()) / (vw.toFloat() / vh.toFloat()))
+                        val matrix = Matrix()
+                        matrix.setScale(cropX, cropY, vw * 0.5f, vh * 0.5f)
+                        setTransform(matrix)
+                    }
+
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                            runCatching {
+                                val mp = MediaPlayer()
+                                player = mp
+                                val uri = Uri.parse("android.resource://${ctx.packageName}/${R.raw.zero_splash}")
+                                mp.setDataSource(ctx, uri)
+                                mp.setSurface(Surface(st))
+                                mp.isLooping = false
+                                mp.setOnPreparedListener { ready ->
+                                    applyCenterCrop(w, h, ready.videoWidth, ready.videoHeight)
+                                    ready.start()
+                                }
+                                mp.setOnVideoSizeChangedListener { _, vw, vh ->
+                                    applyCenterCrop(width, height, vw, vh)
+                                }
+                                mp.setOnCompletionListener {
+                                    runCatching { it.release() }
+                                    player = null
+                                    dismiss()
+                                }
+                                mp.setOnErrorListener { failed, _, _ ->
+                                    runCatching { failed.release() }
+                                    player = null
+                                    dismiss()
+                                    true
+                                }
+                                mp.prepareAsync()
+                            }.onFailure {
+                                dismiss()
                             }
                         }
-                        start()
-                    }
-                    setOnCompletionListener { dismiss() }
-                    setOnErrorListener { _, _, _ ->
-                        dismiss()
-                        true
+
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                            player?.let { applyCenterCrop(w, h, it.videoWidth, it.videoHeight) }
+                        }
+
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            runCatching { player?.release() }
+                            player = null
+                            return true
+                        }
+
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
                     }
                 }
             },

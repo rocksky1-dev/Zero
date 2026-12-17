@@ -80,4 +80,46 @@ class SkillRegistry(private val context: Context) {
     }
 
     fun getMeta(toolName: String): SkillToolMeta? = toolMetaMap[toolName]
+
+    fun getOpenAiToolsArray(): JSONArray {
+        val out = JSONArray()
+        toolMetaMap.values.forEach { meta ->
+            val rawParams = meta.geminiDeclaration.optJSONObject("parameters") ?: JSONObject()
+            val normalizedParams = normalizeSchemaTypes(rawParams)
+            out.put(JSONObject().apply {
+                put("type", "function")
+                put("function", JSONObject().apply {
+                    put("name", meta.name)
+                    put("description", meta.description)
+                    put("parameters", normalizedParams)
+                })
+            })
+        }
+        return out
+    }
+
+    private fun normalizeSchemaTypes(src: JSONObject): JSONObject {
+        val dst = JSONObject()
+        val keys = src.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = src.get(k)
+            when {
+                k == "type" && v is String -> dst.put(k, v.lowercase())
+                v is JSONObject -> dst.put(k, normalizeSchemaTypes(v))
+                v is JSONArray -> {
+                    val arr = JSONArray()
+                    for (i in 0 until v.length()) {
+                        val item = v.get(i)
+                        if (item is JSONObject) arr.put(normalizeSchemaTypes(item)) else arr.put(item)
+                    }
+                    dst.put(k, arr)
+                }
+                else -> dst.put(k, v)
+            }
+        }
+        if (!dst.has("type")) dst.put("type", "object")
+        if (!dst.has("properties")) dst.put("properties", JSONObject())
+        return dst
+    }
 }
