@@ -19,6 +19,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.Surface
 import android.view.TextureView
+import android.widget.VideoView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -97,7 +98,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                ZeroHomeScreen()
+                var showSplash by remember { mutableStateOf(true) }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ZeroHomeScreen()
+                    if (showSplash) {
+                        ZeroVideoSplashOverlay(onFinish = { showSplash = false })
+                    }
+                }
             }
         }
     }
@@ -1175,4 +1182,61 @@ private fun startVoiceRecognition(
     recognizer.startListening(intent)
     // Safety net in case callback never arrives on some OEM ROMs.
     handler.postDelayed({ restoreMicBeep() }, 2500L)
+}
+
+
+@Composable
+private fun ZeroVideoSplashOverlay(onFinish: () -> Unit) {
+    val context = LocalContext.current
+    var finished by remember { mutableStateOf(false) }
+
+    fun dismiss() {
+        if (!finished) {
+            finished = true
+            onFinish()
+        }
+    }
+
+    // Safety net in case an OEM ROM fails to emit MediaPlayer completion callback.
+    LaunchedEffect(Unit) {
+        delay(3600L)
+        dismiss()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFFF1642B))
+            .clickable { dismiss() }
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                VideoView(ctx).apply {
+                    val uri = Uri.parse("android.resource://${ctx.packageName}/${R.raw.zero_splash}")
+                    setVideoURI(uri)
+                    setOnPreparedListener { mp ->
+                        mp.isLooping = false
+                        // Scale video to fill entire screen cleanly without black bars.
+                        val videoRatio = mp.videoWidth.toFloat() / mp.videoHeight.coerceAtLeast(1).toFloat()
+                        val screenRatio = width.toFloat() / height.coerceAtLeast(1).toFloat()
+                        if (videoRatio > 0f && screenRatio > 0f) {
+                            val scaleX = videoRatio / screenRatio
+                            if (scaleX >= 1f) {
+                                this.scaleX = scaleX
+                            } else {
+                                this.scaleY = 1f / scaleX
+                            }
+                        }
+                        start()
+                    }
+                    setOnCompletionListener { dismiss() }
+                    setOnErrorListener { _, _, _ ->
+                        dismiss()
+                        true
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+    }
 }
