@@ -5,6 +5,13 @@ data class ActionPill(
     val type: String = "action"
 )
 
+data class ChatAttachment(
+    val path: String,
+    val name: String,
+    val mimeType: String = "*/*",
+    val sizeBytes: Long = 0L
+)
+
 data class ThinkingState(
     val isActive: Boolean = false,
     val headline: String = "Thinking...",
@@ -17,6 +24,7 @@ data class ChatMessage(
     val text: String,
     val isUser: Boolean,
     val actionPills: List<ActionPill> = emptyList(),
+    val attachments: List<ChatAttachment> = emptyList(),
     val latencyMs: Long? = null,
     val animateTyping: Boolean = false
 )

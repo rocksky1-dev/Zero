@@ -187,5 +187,22 @@
       ]
     },
     "requires_confirmation": false
+  },
+  {
+    "name": "update_notch",
+    "description": "Update the live floating notch pill with an ultra-short 2-3 word activity summary (max 18 chars), e.g. 'Checking Gmail', 'Mail 3 unread', 'Running Python', 'Exporting MP4'. Never pass full sentences.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "status": {
+          "type": "STRING",
+          "description": "Short 2-3 word status (max 18 chars)"
+        }
+      },
+      "required": [
+        "status"
+      ]
+    },
+    "requires_confirmation": false
   }
 ]

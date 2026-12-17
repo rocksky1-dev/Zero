@@ -1,7 +1,7 @@
 [
   {
     "name": "battery_status",
-    "description": "Get current battery percentage and charging state.",
+    "description": "Get battery percentage, charging state, temperature (\u00b0C), voltage, and health.",
     "parameters": {
       "type": "OBJECT",
       "properties": {},
@@ -218,6 +218,66 @@
       "required": [
         "text"
       ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "system_diagnostics",
+    "description": "Get live phone health: battery %, battery temperature (\u00b0C), thermal status, RAM used/free/total MB, storage free/total GB, CPU ABIs, Android version, and uptime.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "get_app_full_details",
+    "description": "Get complete technical details of any installed app: version, APK size, targetSdk, permissions list, install/update time, data directory, launcher activity, and system flag.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "package_name": {
+          "type": "STRING",
+          "description": "App display name or package name"
+        }
+      },
+      "required": [
+        "package_name"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "open_camera",
+    "description": "Open the device camera in photo or video mode (optionally front camera).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "mode": {
+          "type": "STRING",
+          "description": "photo or video",
+          "enum": [
+            "photo",
+            "video"
+          ]
+        },
+        "front": {
+          "type": "BOOLEAN",
+          "description": "True for selfie/front camera"
+        }
+      },
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "camera_click",
+    "description": "Press the camera shutter button on screen to take a photo or start/stop recording (hands-free shoot).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
     },
     "requires_confirmation": false
   }

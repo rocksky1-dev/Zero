@@ -14,6 +14,7 @@ import android.os.Handler
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
@@ -77,7 +78,11 @@ import androidx.core.content.ContextCompat
 import com.zero.agent.accessibility.ZeroAccessibilityService
 import com.zero.agent.agent.ZeroAgentEngine
 import com.zero.agent.model.ActionPill
+import androidx.core.content.FileProvider
+import com.zero.agent.model.ChatAttachment
 import com.zero.agent.model.ChatMessage
+import com.zero.agent.storage.ChatSession
+import com.zero.agent.storage.ZeroChatHistoryStore
 import com.zero.agent.model.ThinkingState
 import com.zero.agent.notifications.ZeroNotificationHelper
 import com.zero.agent.overlay.ZeroFloatingService
@@ -176,6 +181,7 @@ fun ZeroHomeScreen() {
     val coreRuntimePerms = remember {
         buildList {
             add(Manifest.permission.RECORD_AUDIO)
+            add(Manifest.permission.CAMERA)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
@@ -193,6 +199,31 @@ fun ZeroHomeScreen() {
     fun isBatteryUnrestricted(): Boolean {
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
         return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    fun isAllFilesAccessGranted(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    fun openAllFilesAccessSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                )
+            }.onFailure {
+                runCatching {
+                    context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                }
+            }
+        }
     }
 
     fun isNotifListenerEnabled(): Boolean {
@@ -259,13 +290,51 @@ fun ZeroHomeScreen() {
         }
     }
 
+    val historyStore = remember { ZeroChatHistoryStore(context) }
+    val chatSessions = remember { mutableStateListOf<ChatSession>().apply { addAll(historyStore.loadSessions()) } }
+    var activeSessionId by remember { mutableStateOf(java.util.UUID.randomUUID().toString()) }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+
+    val welcomeMessage = remember {
+        ChatMessage(
+            text = "Hey! I'm Zero. Type a command in chat or tap Voice—I can control your phone, run Python, create/send files (mp4, mp3, wav, zip, txt, png), and inspect apps natively.",
+            isUser = false
+        )
+    }
+
     val messages = remember {
-        mutableStateListOf(
+        mutableStateListOf(welcomeMessage)
+    }
+
+    fun persistCurrentChat() {
+        historyStore.saveSession(
+            ChatSession(
+                id = activeSessionId,
+                messages = messages.toList()
+            )
+        )
+        chatSessions.clear()
+        chatSessions.addAll(historyStore.loadSessions())
+    }
+
+    fun startNewChat() {
+        engine.clearHistory()
+        activeSessionId = java.util.UUID.randomUUID().toString()
+        messages.clear()
+        messages.add(
             ChatMessage(
-                text = "Hey! I'm Zero. Type a command in chat or tap Voice—I can control your phone natively in real time.",
+                id = System.currentTimeMillis(),
+                text = "New chat started. Ask me anything—Python, motion graphics, files, camera, Gemini, ChatGPT, YouTube, Instagram, CapCut, or phone diagnostics.",
                 isUser = false
             )
         )
+    }
+
+    fun loadChatSession(session: ChatSession) {
+        engine.clearHistory()
+        activeSessionId = session.id
+        messages.clear()
+        messages.addAll(session.messages)
     }
 
     LaunchedEffect(messages.size, thinkingState.isActive) {
@@ -302,13 +371,16 @@ fun ZeroHomeScreen() {
             )
             messages.add(
                 ChatMessage(
+                    id = System.currentTimeMillis(),
                     text = res.reply,
                     isUser = false,
                     actionPills = res.pills,
+                    attachments = res.attachments,
                     latencyMs = res.latencyMs,
                     animateTyping = !res.stoppedByUser
                 )
             )
+            persistCurrentChat()
         }
     }
 
@@ -355,6 +427,147 @@ fun ZeroHomeScreen() {
         }
     }
 
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = WarmBg,
+                modifier = Modifier.width(300.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.systemBars)
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Chats",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = CharcoalText
+                        )
+                        Button(
+                            onClick = {
+                                startNewChat()
+                                scope.launch { drawerState.close() }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = CoralOrange),
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("New", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider(color = BorderLight, thickness = 1.dp)
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    if (chatSessions.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "No saved chats yet.\nYour history stays on this phone.",
+                                color = MutedText,
+                                fontSize = 13.sp
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(chatSessions, key = { it.id }) { session ->
+                                val isSelected = session.id == activeSessionId
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (isSelected) Color(0xFFFFEFEA) else CardWhite)
+                                        .border(
+                                            1.dp,
+                                            if (isSelected) CoralOrange else BorderLight,
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable {
+                                            loadChatSession(session)
+                                            scope.launch { drawerState.close() }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChatBubbleOutline,
+                                        contentDescription = null,
+                                        tint = if (isSelected) CoralOrange else MutedText,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = session.title,
+                                            color = CharcoalText,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = "${session.messages.size} msgs",
+                                            color = MutedText,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            val updated = historyStore.deleteSession(session.id)
+                                            chatSessions.clear()
+                                            chatSessions.addAll(updated)
+                                            if (session.id == activeSessionId) {
+                                                startNewChat()
+                                            }
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Delete chat",
+                                            tint = MutedText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (chatSessions.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        HorizontalDivider(color = BorderLight, thickness = 1.dp)
+                        TextButton(
+                            onClick = {
+                                historyStore.clearAll()
+                                chatSessions.clear()
+                                startNewChat()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Clear all history", color = Color(0xFFD93025), fontSize = 12.5.sp)
+                        }
+                    }
+                }
+            }
+        }
+    ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -370,6 +583,23 @@ fun ZeroHomeScreen() {
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(CardWhite)
+                        .border(1.dp, BorderLight, CircleShape)
+                        .clickable { scope.launch { drawerState.open() } },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = "Chat History",
+                        tint = CharcoalText,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
                 Image(
                     painter = painterResource(id = R.drawable.zero_logo_orange),
                     contentDescription = "Zero Logo",
@@ -932,6 +1162,11 @@ fun ZeroHomeScreen() {
                         }
                     )
                     PermissionRow(
+                        title = "All Files Access",
+                        granted = isAllFilesAccessGranted(),
+                        onAllow = { openAllFilesAccessSettings() }
+                    )
+                    PermissionRow(
                         title = "Battery Unrestricted",
                         granted = batteryOk,
                         onAllow = {
@@ -1135,6 +1370,7 @@ fun ZeroHomeScreen() {
                 }
             }
         )
+    }
     }
 }
 
@@ -1377,6 +1613,15 @@ private fun ChatBubble(msg: ChatMessage) {
                     ) {
                         msg.actionPills.forEach { pill ->
                             ActionPillChip(pill)
+                        }
+                    }
+                }
+
+                if (msg.attachments.isNotEmpty() && visibleText == msg.text) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        msg.attachments.forEach { att ->
+                            ChatAttachmentCard(att)
                         }
                     }
                 }
@@ -1632,6 +1877,73 @@ private fun PermissionRow(
                     .clickable { onAllow() }
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             )
+        }
+    }
+}
+
+
+@Composable
+private fun ChatAttachmentCard(att: ChatAttachment) {
+    val context = LocalContext.current
+    val ext = att.name.substringAfterLast('.', "").uppercase().ifBlank { "FILE" }
+    val sizeText = when {
+        att.sizeBytes >= 1024 * 1024 -> String.format("%.2f MB", att.sizeBytes / (1024.0 * 1024.0))
+        att.sizeBytes >= 1024 -> String.format("%.1f KB", att.sizeBytes / 1024.0)
+        else -> "${att.sizeBytes} B"
+    }
+    fun launchFile(share: Boolean) {
+        runCatching {
+            val f = File(att.path)
+            if (!f.exists()) return@runCatching
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+            val intent = if (share) {
+                Intent.createChooser(
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = att.mimeType.ifBlank { "*/*" }
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    },
+                    "Share ${att.name}"
+                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            } else {
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, att.mimeType.ifBlank { "*/*" })
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(intent)
+        }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(WarmBg)
+            .border(1.dp, BorderLight, RoundedCornerShape(12.dp))
+            .clickable { launchFile(share = false) }
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFFFFEFEA))
+                .border(1.dp, CoralSoft, RoundedCornerShape(8.dp))
+                .padding(horizontal = 7.dp, vertical = 5.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(ext.take(5), color = CoralOrange, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(att.name, color = CharcoalText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(sizeText, color = MutedText, fontSize = 11.sp)
+        }
+        IconButton(onClick = { launchFile(share = false) }, modifier = Modifier.size(30.dp)) {
+            Icon(Icons.Rounded.OpenInNew, contentDescription = "Open file", tint = CharcoalText, modifier = Modifier.size(16.dp))
+        }
+        IconButton(onClick = { launchFile(share = true) }, modifier = Modifier.size(30.dp)) {
+            Icon(Icons.Rounded.Share, contentDescription = "Share file", tint = CoralOrange, modifier = Modifier.size(16.dp))
         }
     }
 }

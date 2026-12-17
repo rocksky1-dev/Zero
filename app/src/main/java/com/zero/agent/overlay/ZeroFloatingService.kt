@@ -135,6 +135,20 @@ class ZeroFloatingService : Service() {
         scope.launch {
             ZeroOverlayState.status.collectLatest { status ->
                 pillView?.updateStatus(status)
+                val keepAwake = status.isActive && !status.isListening && !status.isAccessibilityOff
+                val pv = pillView
+                val lp = layoutParams
+                if (pv != null && lp != null) {
+                    val hasFlag = (lp.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
+                    if (keepAwake != hasFlag) {
+                        lp.flags = if (keepAwake) {
+                            lp.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                        } else {
+                            lp.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
+                        }
+                        runCatching { windowManager?.updateViewLayout(pv, lp) }
+                    }
+                }
                 updateNotification(if (status.isActive) status.text else if (autoPilotLoopActive) "Mic on — say \"Zero\"" else "Zero ready on notch")
             }
         }

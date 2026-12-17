@@ -30,10 +30,9 @@ object SafetyGuard {
         "yono", "imobile", "hdfc bank", "icici", "axis mobile", "kotak", "netbanking"
     )
 
-    // Best-effort OTP / password / payment keywords on screen
+    // Only real payment/checkout screens (avoid false-positive pauses on Gmail/SMS previews mentioning OTP/codes)
     private val sensitiveScreenKeywords = listOf(
-        "enter otp", "one time password", "verification code", "upi pin",
-        "enter pin", "mpin", "cvv", "card number", "expiry date",
+        "upi pin", "mpin", "cvv", "card number",
         "pay now", "proceed to pay", "confirm payment", "net banking"
     )
 

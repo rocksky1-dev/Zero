@@ -64,7 +64,18 @@ object ZeroOverlayState {
 
     fun setActing(headline: String) {
         _audioLevel.value = 0f
-        val compact = if (headline.length > 22) headline.take(20) + "…" else headline
+        val cleaned = headline
+            .replace('_', ' ')
+            .replace(Regex("\s+"), " ")
+            .trim()
+            .split(" ")
+            .take(3)
+            .joinToString(" ")
+        val compact = when {
+            cleaned.isBlank() -> "Working…"
+            cleaned.length > 20 -> cleaned.take(18).trimEnd() + "…"
+            else -> cleaned
+        }
         _status.value = OverlayStatus(text = compact, isActive = true, isListening = false)
     }
 
