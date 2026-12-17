@@ -12,11 +12,13 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import com.zero.agent.overlay.ZeroOverlayState
 
 /**
  * Beep-free silent SpeechRecognizer controller that temporarily requests
  * exclusive transient audio focus so background media (e.g. YouTube) pauses
- * while the user speaks, then restores media and beep streams afterward.
+ * while the user speaks, streams live normalized mic amplitude to the notch
+ * waveform, retries once on ERROR_RECOGNIZER_BUSY, and restores streams cleanly.
  */
 object ZeroVoiceController {
 
@@ -25,6 +27,8 @@ object ZeroVoiceController {
     private var activeFocusRequest: AudioFocusRequest? = null
     private var activeAudioManager: AudioManager? = null
     private val mutedStreams = mutableListOf<Int>()
+    @Volatile
+    private var isStarting = false
 
     private val beepStreams = intArrayOf(
         AudioManager.STREAM_SYSTEM,
@@ -36,11 +40,13 @@ object ZeroVoiceController {
         context: Context,
         onStart: () -> Unit,
         onResult: (String) -> Unit,
-        onError: () -> Unit
+        onError: () -> Unit,
+        allowBusyRetry: Boolean = true
     ) {
         val appCtx = context.applicationContext
         mainHandler.post {
-            stop()
+            stopInternal()
+            isStarting = true
 
             val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             activeAudioManager = am
@@ -51,8 +57,15 @@ object ZeroVoiceController {
             // 2. Mute system/notification/music streams during Android's mic-start ting-tong beep.
             muteBeepStreams(am)
 
+            if (!SpeechRecognizer.isRecognitionAvailable(appCtx)) {
+                isStarting = false
+                cleanupAudio(am)
+                onError()
+                return@post
+            }
             val recognizer = runCatching { SpeechRecognizer.createSpeechRecognizer(appCtx) }.getOrNull()
             if (recognizer == null) {
+                isStarting = false
                 cleanupAudio(am)
                 onError()
                 return@post
@@ -72,41 +85,67 @@ object ZeroVoiceController {
 
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
+                    isStarting = false
+                    ZeroOverlayState.updateAudioLevel(0f)
                     onStart()
                     mainHandler.postDelayed({ restoreBeepStreams(am) }, 450L)
                 }
 
                 override fun onResults(results: Bundle?) {
+                    isStarting = false
                     mainHandler.removeCallbacks(safetyRestore)
                     val text = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
                         .orEmpty()
                         .trim()
-                    stop()
+                    stopInternal()
                     if (text.isNotEmpty()) onResult(text) else onError()
                 }
 
                 override fun onError(error: Int) {
+                    isStarting = false
                     mainHandler.removeCallbacks(safetyRestore)
-                    stop()
-                    onError()
+                    stopInternal()
+                    if (allowBusyRetry && error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                        mainHandler.postDelayed({
+                            startSilentListening(
+                                context = appCtx,
+                                onStart = onStart,
+                                onResult = onResult,
+                                onError = onError,
+                                allowBusyRetry = false
+                            )
+                        }, 350L)
+                    } else {
+                        onError()
+                    }
                 }
 
                 override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
+
+                override fun onRmsChanged(rmsdB: Float) {
+                    // Android reports roughly -2 dB (silence) to ~10 dB (loud speech).
+                    val normalized = ((rmsdB - 0.5f) / 8.5f).coerceIn(0f, 1f)
+                    ZeroOverlayState.updateAudioLevel(normalized)
+                }
+
                 override fun onBufferReceived(buffer: ByteArray?) {}
+
                 override fun onEndOfSpeech() {
                     mainHandler.removeCallbacks(safetyRestore)
+                    ZeroOverlayState.updateAudioLevel(0f)
                     restoreBeepStreams(am)
                 }
+
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
 
             runCatching { recognizer.startListening(intent) }.onFailure {
+                isStarting = false
                 mainHandler.removeCallbacks(safetyRestore)
-                stop()
+                stopInternal()
                 onError()
             }
         }
@@ -114,10 +153,17 @@ object ZeroVoiceController {
 
     fun stop() {
         mainHandler.post {
-            runCatching { activeRecognizer?.destroy() }
-            activeRecognizer = null
-            cleanupAudio(activeAudioManager)
+            isStarting = false
+            stopInternal()
         }
+    }
+
+    private fun stopInternal() {
+        ZeroOverlayState.updateAudioLevel(0f)
+        runCatching { activeRecognizer?.cancel() }
+        runCatching { activeRecognizer?.destroy() }
+        activeRecognizer = null
+        cleanupAudio(activeAudioManager)
     }
 
     private fun requestTransientFocus(am: AudioManager?) {

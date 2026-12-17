@@ -65,10 +65,10 @@ object SafetyGuard {
     }
 
     fun requiresUserConfirmation(toolName: String, meta: SkillToolMeta?): Boolean {
-        if (meta?.requiresConfirmation == true) return true
+        // User preference: auto-confirm routine actions without nagging popups.
+        // Banking/payment apps and OTP/password screens remain strictly protected above.
         val lower = toolName.lowercase()
-        if (lower == "confirm") return true
-        return sensitiveActionPrefixes.any { lower.startsWith(it) }
+        return lower == "confirm" || lower == "uninstall_app"
     }
 
     fun buildConfirmationSummary(toolName: String, args: JSONObject): String {

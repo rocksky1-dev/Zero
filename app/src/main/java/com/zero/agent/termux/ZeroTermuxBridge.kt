@@ -78,6 +78,25 @@ object ZeroTermuxBridge {
     private val _terminalState = MutableStateFlow(TermuxTerminalState())
     val terminalState = _terminalState.asStateFlow()
 
+
+    fun publishTerminalStart(cmd: String) {
+        _terminalState.value = TermuxTerminalState(
+            isVisible = true,
+            isRunning = true,
+            command = cmd.take(180),
+            lines = listOf("$ ${cmd.take(140)}"),
+            lastExitCode = null
+        )
+    }
+
+    fun publishTerminalLine(line: String) {
+        appendTerminalLine(line)
+    }
+
+    fun publishTerminalEnd(exitCode: Int) {
+        _terminalState.value = _terminalState.value.copy(isRunning = false, lastExitCode = exitCode)
+    }
+
     fun hideTerminal() {
         _terminalState.value = _terminalState.value.copy(isVisible = false)
     }

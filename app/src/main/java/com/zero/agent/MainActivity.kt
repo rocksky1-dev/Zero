@@ -63,6 +63,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -79,6 +83,7 @@ import com.zero.agent.notifications.ZeroNotificationHelper
 import com.zero.agent.overlay.ZeroFloatingService
 import com.zero.agent.overlay.ZeroOverlayState
 import com.zero.agent.studio.SoundMotionStudioSheet
+import com.zero.agent.terminal.ZeroTerminalSheet
 import com.zero.agent.termux.TermuxTerminalState
 import com.zero.agent.termux.ZeroTermuxBridge
 import com.zero.agent.voice.ZeroVoiceController
@@ -143,26 +148,76 @@ fun ZeroHomeScreen() {
     var nvidiaApiKey by remember { mutableStateOf(prefs.getString("nvidia_api_key", "") ?: "") }
     var nvidiaModel by remember { mutableStateOf(prefs.getString("nvidia_model", "nvidia/nemotron-3.5-super-vl-120b-a12b") ?: "nvidia/nemotron-3.5-super-vl-120b-a12b") }
     var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
-    var langSmithApiKey by remember { mutableStateOf(prefs.getString("langsmith_api_key", "") ?: "") }
-    var langSmithProject by remember { mutableStateOf(prefs.getString("langsmith_project", "zero-agent") ?: "zero-agent") }
-    var updateRepo by remember { mutableStateOf(prefs.getString("update_repo", "") ?: "") }
+    var updateRepo by remember { mutableStateOf(prefs.getString("update_repo", ZeroUpdater.DEFAULT_REPO_SLUG)?.ifBlank { ZeroUpdater.DEFAULT_REPO_SLUG } ?: ZeroUpdater.DEFAULT_REPO_SLUG) }
     var autoSyncEnabled by remember { mutableStateOf(prefs.getBoolean("auto_sync", true)) }
     var overlayEnabled by remember { mutableStateOf(prefs.getBoolean("overlay_enabled", false)) }
     var showSettings by remember { mutableStateOf(false) }
     var showStudio by remember { mutableStateOf(false) }
+    var showTerminal by remember { mutableStateOf(false) }
 
-    val notifPermLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { }
+    var permTick by remember { mutableStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                permTick++
+                val hasMicNow = ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasMicNow && Settings.canDrawOverlays(context) && prefs.getBoolean("overlay_enabled", false)) {
+                    ZeroFloatingService.refreshForegroundType(context)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    val coreRuntimePerms = remember {
+        buildList {
+            add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            add(Manifest.permission.READ_CONTACTS)
+            add(Manifest.permission.CALL_PHONE)
+            add(Manifest.permission.READ_CALENDAR)
+            add(Manifest.permission.WRITE_CALENDAR)
+        }.toTypedArray()
+    }
+
+    fun checkMissingRuntime(): List<String> = coreRuntimePerms.filter {
+        ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+    }
+
+    fun isBatteryUnrestricted(): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    fun isNotifListenerEnabled(): Boolean {
+        return NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+    }
+
+    var showPermissionsPopup by remember { mutableStateOf(false) }
+
+    val allRuntimePermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        permTick++
+        if (results[Manifest.permission.RECORD_AUDIO] == true && Settings.canDrawOverlays(context)) {
+            ZeroFloatingService.refreshForegroundType(context)
+        }
+    }
 
     LaunchedEffect(Unit) {
         ZeroNotificationHelper.ensureChannel(context)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val missingAny = checkMissingRuntime().isNotEmpty() ||
+            !Settings.canDrawOverlays(context) ||
+            !ZeroAccessibilityService.isConnected.value ||
+            !isBatteryUnrestricted()
+        if (missingAny) {
+            showPermissionsPopup = true
         }
     }
 
@@ -233,8 +288,6 @@ fun ZeroHomeScreen() {
                 provider = aiProvider,
                 nvidiaApiKey = nvidiaApiKey,
                 nvidiaModel = nvidiaModel,
-                langSmithApiKey = langSmithApiKey,
-                langSmithProject = langSmithProject,
                 onConfirmRequired = { summary ->
                     val def = CompletableDeferred<Boolean>()
                     confirmRequest = summary to def
@@ -259,37 +312,37 @@ fun ZeroHomeScreen() {
         }
     }
 
-    DisposableEffect(Unit) {
-        ZeroOverlayState.onAutoListenRequested = {
-            Handler(Looper.getMainLooper()).post {
-                val perm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
-                if (perm == PackageManager.PERMISSION_GRANTED && !isListening) {
-                    startVoiceRecognition(
-                        context,
-                        onStart = { isListening = true; ZeroOverlayState.setListening() },
-                        onResult = { spoken ->
-                            isListening = false
-                            ZeroOverlayState.setIdle()
-                            sendPrompt(spoken)
-                        },
-                        onError = { isListening = false; ZeroOverlayState.setIdle() }
-                    )
-                }
-            }
-        }
-        onDispose {
-            ZeroOverlayState.onAutoListenRequested = null
+    var pendingAutoPilotLaunch by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        ZeroOverlayState.spokenCommands.collect { spoken ->
+            isListening = false
+            sendPrompt(spoken)
         }
     }
 
     val micPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        permTick++
         if (granted) {
-            startVoiceRecognition(context, onStart = { isListening = true; ZeroOverlayState.setListening() }, onResult = { spoken ->
-                isListening = false; ZeroOverlayState.setIdle()
-                sendPrompt(spoken)
-            }, onError = { isListening = false; ZeroOverlayState.setIdle() })
+            if (pendingAutoPilotLaunch && Settings.canDrawOverlays(context)) {
+                pendingAutoPilotLaunch = false
+                ZeroFloatingService.startAndListen(context)
+                val home = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                context.startActivity(home)
+            } else {
+                pendingAutoPilotLaunch = false
+                startVoiceRecognition(context, onStart = { isListening = true; ZeroOverlayState.setListening() }, onResult = { spoken ->
+                    isListening = false; ZeroOverlayState.setIdle()
+                    sendPrompt(spoken)
+                }, onError = { isListening = false; ZeroOverlayState.setIdle() })
+            }
+        } else {
+            pendingAutoPilotLaunch = false
         }
     }
 
@@ -327,6 +380,22 @@ fun ZeroHomeScreen() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(CardWhite)
+                        .border(1.dp, BorderLight, CircleShape)
+                        .clickable { showTerminal = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Terminal,
+                        contentDescription = "Zero Native Terminal",
+                        tint = CharcoalText,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .size(38.dp)
@@ -488,22 +557,22 @@ fun ZeroHomeScreen() {
                                             )
                                         )
                                     } else {
-                                        ZeroFloatingService.start(context)
                                         val micOk = ContextCompat.checkSelfPermission(
                                             context,
                                             Manifest.permission.RECORD_AUDIO
                                         ) == PackageManager.PERMISSION_GRANTED
                                         if (!micOk) {
+                                            // Keep app visible so user can Allow mic; callback will start & listen automatically!
+                                            pendingAutoPilotLaunch = true
                                             micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                         } else {
-                                            ZeroOverlayState.requestAutoListen()
+                                            ZeroFloatingService.startAndListen(context)
+                                            val home = Intent(Intent.ACTION_MAIN).apply {
+                                                addCategory(Intent.CATEGORY_HOME)
+                                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                            }
+                                            context.startActivity(home)
                                         }
-                                        // Minimize to Home so user immediately sees the Dynamic Island pill in Listening...
-                                        val home = Intent(Intent.ACTION_MAIN).apply {
-                                            addCategory(Intent.CATEGORY_HOME)
-                                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                                        }
-                                        context.startActivity(home)
                                     }
                                 } else {
                                     ZeroOverlayState.setIdle()
@@ -720,7 +789,7 @@ fun ZeroHomeScreen() {
                             downloadProgress = 0f
                             updateStatusMsg = "Downloading over HTTPS..."
                             scope.launch {
-                                val file = updater.downloadApk(context, info.downloadUrl) { pct, mb ->
+                                val file = updater.downloadSmartUpdate(context, info) { pct, mb ->
                                     downloadProgress = pct
                                     downloadedText = mb
                                 }
@@ -790,8 +859,129 @@ fun ZeroHomeScreen() {
         )
     }
 
+    if (showTerminal) {
+        ZeroTerminalSheet(onDismiss = { showTerminal = false })
+    }
+
     if (showStudio) {
         SoundMotionStudioSheet(apiKey = apiKey, onDismiss = { showStudio = false })
+    }
+
+    if (showPermissionsPopup) {
+        val _refresh = permTick
+        val micOk = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val missingRuntime = checkMissingRuntime()
+        val overlayOk = Settings.canDrawOverlays(context)
+        val batteryOk = isBatteryUnrestricted()
+        val notifReaderOk = isNotifListenerEnabled()
+        val allCoreDone = micOk && missingRuntime.isEmpty() && overlayOk && accessibilityConnected && batteryOk
+
+        LaunchedEffect(allCoreDone, _refresh) {
+            if (allCoreDone) {
+                showPermissionsPopup = false
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { showPermissionsPopup = false },
+            containerColor = CardWhite,
+            title = {
+                Text("Setup Zero Permissions", fontWeight = FontWeight.Bold, color = CharcoalText, fontSize = 18.sp)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Allow these once so Auto-Pilot, Mic, Notch Pill, and Screen Control work smoothly.",
+                        color = MutedText,
+                        fontSize = 12.5.sp
+                    )
+                    PermissionRow(
+                        title = "Mic & Core Permissions",
+                        granted = missingRuntime.isEmpty(),
+                        onAllow = {
+                            allRuntimePermLauncher.launch(coreRuntimePerms)
+                        }
+                    )
+                    PermissionRow(
+                        title = "Display Over Other Apps",
+                        granted = overlayOk,
+                        onAllow = {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                            )
+                        }
+                    )
+                    PermissionRow(
+                        title = "Accessibility Control",
+                        granted = accessibilityConnected,
+                        onAllow = {
+                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        }
+                    )
+                    PermissionRow(
+                        title = "Battery Unrestricted",
+                        granted = batteryOk,
+                        onAllow = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                        Uri.parse("package:${context.packageName}")
+                                    )
+                                )
+                            }
+                        }
+                    )
+                    PermissionRow(
+                        title = "Notification Reader (Optional)",
+                        granted = notifReaderOk,
+                        onAllow = {
+                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        }
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (missingRuntime.isNotEmpty()) {
+                            allRuntimePermLauncher.launch(missingRuntime.toTypedArray())
+                        } else if (!overlayOk) {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                            )
+                        } else if (!accessibilityConnected) {
+                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        } else if (!batteryOk) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                        Uri.parse("package:${context.packageName}")
+                                    )
+                                )
+                            }
+                        } else {
+                            showPermissionsPopup = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralOrange)
+                ) {
+                    Text(if (allCoreDone) "Done" else "Allow Next", color = Color.White, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPermissionsPopup = false }) {
+                    Text("Later", color = MutedText)
+                }
+            }
+        )
     }
 
     if (showSettings) {
@@ -840,18 +1030,6 @@ fun ZeroHomeScreen() {
                         value = apiKey,
                         onValueChange = { apiKey = it },
                         label = { Text("Google AI Studio API Key (Optional)") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = langSmithApiKey,
-                        onValueChange = { langSmithApiKey = it },
-                        label = { Text("LangSmith API Key (Optional Tracing)") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = langSmithProject,
-                        onValueChange = { langSmithProject = it },
-                        label = { Text("LangSmith Project") },
                         singleLine = true
                     )
                     OutlinedTextField(
@@ -938,8 +1116,6 @@ fun ZeroHomeScreen() {
                         .putString("nvidia_api_key", nvidiaApiKey.trim())
                         .putString("nvidia_model", nvidiaModel.trim().ifBlank { "nvidia/nemotron-3.5-super-vl-120b-a12b" })
                         .putString("gemini_api_key", apiKey.trim())
-                        .putString("langsmith_api_key", langSmithApiKey.trim())
-                        .putString("langsmith_project", langSmithProject.trim().ifBlank { "zero-agent" })
                         .putString("update_repo", updateRepo.trim())
                         .putBoolean("auto_sync", autoSyncEnabled)
                         .apply()
@@ -1401,6 +1577,51 @@ private fun TermuxMiniTerminalCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PermissionRow(
+    title: String,
+    granted: Boolean,
+    onAllow: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(WarmBg)
+            .border(1.dp, BorderLight, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            color = CharcoalText,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f)
+        )
+        if (granted) {
+            Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = "Allowed",
+                tint = Color(0xFF1F9D55),
+                modifier = Modifier.size(20.dp)
+            )
+        } else {
+            Text(
+                text = "Allow",
+                color = CoralOrange,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onAllow() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
         }
     }
 }

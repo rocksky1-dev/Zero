@@ -4,15 +4,16 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.LinearGradient
-import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.SweepGradient
 import android.graphics.Typeface
+import android.graphics.drawable.AnimatedImageDrawable
+import android.os.Build
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -28,8 +29,10 @@ import com.zero.agent.R
 import kotlin.math.sin
 
 /**
- * 60fps butter-smooth Dynamic Island pill rendered inside a fixed transparent overlay
- * container — eliminates all WindowManager resize clipping and frame stuttering.
+ * 60fps Dynamic Island pill inside a fixed transparent overlay container.
+ * - Idle: static transparent Zero icon (zero rotation, zero wave).
+ * - Active: transparent 1:1 animated WebP loop (zero_notch_anim.webp), no rotation, no wave.
+ * - Listening: transparent 1:1 animated WebP loop + live mic-reactive waveform bars.
  */
 class DynamicIslandPillView(
     context: Context,
@@ -40,11 +43,11 @@ class DynamicIslandPillView(
 
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = dp(2.3f)
+        strokeWidth = dp(1.8f)
     }
     private val innerGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = dp(5.2f)
+        strokeWidth = dp(4.2f)
     }
     private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val leftGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -56,11 +59,11 @@ class DynamicIslandPillView(
 
     private val pillRect = RectF()
     private val clipPath = Path()
-    private val borderMatrix = Matrix()
-    private var sweepShader: SweepGradient? = null
 
-    private var rotationAngle = 0f
     private var wavePhase = 0f
+    private var targetAudioLevel = 0f
+    private var smoothedAudioLevel = 0f
+
     private var isActiveState = false
     private var isListeningState = false
     private var isExpandedControls = false
@@ -82,20 +85,20 @@ class DynamicIslandPillView(
     private val logoContainer: FrameLayout
     private val statusText: TextView
     private val waveformView: View
-    private val logoIcon: ImageView
-    private var logoSpinAngle = 0f
+    private val staticLogoIcon: ImageView
+    private var animLogoView: ImageView? = null
+    private var animatedDrawable: AnimatedImageDrawable? = null
 
-    private val borderAnimator: ValueAnimator = ValueAnimator.ofFloat(0f, 360f).apply {
-        duration = 1800L
+    // Runs ONLY while listening to drive the mic-reactive waveform smoothly at 60fps.
+    private val waveAnimator: ValueAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 1000L
         repeatCount = ValueAnimator.INFINITE
         interpolator = LinearInterpolator()
         addUpdateListener {
-            if (isActiveState || isListeningState) {
-                rotationAngle = it.animatedValue as Float
-                logoSpinAngle = (logoSpinAngle + 2.8f) % 360f
-                logoIcon.rotation = logoSpinAngle
-                wavePhase += 0.22f
-                invalidate()
+            if (isListeningState) {
+                val factor = if (targetAudioLevel > smoothedAudioLevel) 0.42f else 0.16f
+                smoothedAudioLevel += (targetAudioLevel - smoothedAudioLevel) * factor
+                wavePhase += 0.24f
                 if (waveformView.alpha > 0.02f) waveformView.invalidate()
             }
         }
@@ -128,12 +131,32 @@ class DynamicIslandPillView(
             layoutParams = LinearLayout.LayoutParams(dp(26f).toInt(), dp(26f).toInt())
         }
 
-        logoIcon = ImageView(context).apply {
+        // Static transparent logo (shown when idle or as API < 28 fallback)
+        staticLogoIcon = ImageView(context).apply {
             setImageResource(R.drawable.zero_logo_transparent)
             scaleType = ImageView.ScaleType.FIT_CENTER
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         }
-        logoContainer.addView(logoIcon)
+        logoContainer.addView(staticLogoIcon)
+
+        // Native transparent 1:1 animated WebP (no black video background, no rotation!)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching {
+                val source = ImageDecoder.createSource(resources, R.drawable.zero_notch_anim)
+                val drawable = ImageDecoder.decodeDrawable(source)
+                if (drawable is AnimatedImageDrawable) {
+                    drawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+                    animatedDrawable = drawable
+                    animLogoView = ImageView(context).apply {
+                        setImageDrawable(drawable)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        visibility = GONE
+                        layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+                    }
+                    logoContainer.addView(animLogoView)
+                }
+            }
+        }
 
         statusText = TextView(context).apply {
             text = "Zero"
@@ -148,6 +171,7 @@ class DynamicIslandPillView(
             layoutParams = LinearLayout.LayoutParams(dp(120f).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
         }
 
+        // Audio-reactive waveform (visible ONLY while Listening)
         waveformView = object : View(context) {
             override fun onDraw(canvas: Canvas) {
                 super.onDraw(canvas)
@@ -157,15 +181,14 @@ class DynamicIslandPillView(
                 val totalW = barCount * barW + (barCount - 1) * gap
                 val startX = (width - totalW) / 2f
                 val cy = height / 2f
-                val baseWeights = floatArrayOf(0.32f, 0.62f, 1.0f, 0.65f, 0.34f)
+                val baseWeights = floatArrayOf(0.45f, 0.78f, 1.0f, 0.76f, 0.44f)
+                val amp = smoothedAudioLevel.coerceIn(0f, 1f)
 
                 for (i in 0 until barCount) {
-                    val pulse = if (isActiveState || isListeningState) {
-                        0.45f + 0.55f * ((sin(wavePhase + i * 0.9f) + 1f) / 2f)
-                    } else {
-                        0.32f
-                    }
-                    val barH = (height * 0.85f * baseWeights[i] * pulse).coerceAtLeast(dp(3.5f))
+                    val ripple = 0.72f + 0.28f * sin(wavePhase + i * 1.15f).toFloat()
+                    val energy = amp * baseWeights[i] * ripple
+                    val minH = dp(3.2f)
+                    val barH = (minH + (height * 0.88f - minH) * energy).coerceIn(minH, height.toFloat())
                     val left = startX + i * (barW + gap)
                     val top = cy - barH / 2f
                     wavePaint.shader = LinearGradient(
@@ -213,11 +236,14 @@ class DynamicIslandPillView(
 
         updatePillRect()
         setOnClickListener { toggleControls(!isExpandedControls) }
-        // Idle by default: stays calm and still until active or listening.
     }
 
     fun getCurrentPillBounds(out: RectF) {
         out.set(pillRect)
+    }
+
+    fun updateAudioLevel(level: Float) {
+        targetAudioLevel = level.coerceIn(0f, 1f)
     }
 
     fun updateStatus(status: OverlayStatus) {
@@ -231,16 +257,29 @@ class DynamicIslandPillView(
             statusText.text = "Zero"
         }
 
-        if (status.isActive || status.isListening) {
-            if (!borderAnimator.isStarted) borderAnimator.start()
+        // Toggle between static transparent logo (idle) and 1:1 transparent WebP loop (active/listening)
+        val shouldAnimateLogo = (status.isActive || status.isListening) && animatedDrawable != null && animLogoView != null
+        if (shouldAnimateLogo) {
+            staticLogoIcon.visibility = GONE
+            animLogoView?.visibility = VISIBLE
+            if (animatedDrawable?.isRunning != true) animatedDrawable?.start()
         } else {
-            borderAnimator.cancel()
-            logoIcon.animate().rotation(0f).setDuration(220).start()
-            logoSpinAngle = 0f
-            rotationAngle = 0f
-            invalidate()
+            animatedDrawable?.stop()
+            animLogoView?.visibility = GONE
+            staticLogoIcon.visibility = VISIBLE
         }
-        animateGeometry(showPill = showPill, showControls = isExpandedControls)
+
+        // Waveform runs & appears ONLY while Listening
+        if (status.isListening) {
+            if (!waveAnimator.isStarted) waveAnimator.start()
+        } else {
+            waveAnimator.cancel()
+            targetAudioLevel = 0f
+            smoothedAudioLevel = 0f
+        }
+
+        invalidate()
+        animateGeometry(showPill = showPill, showControls = isExpandedControls, showWave = status.isListening)
     }
 
     private fun toggleControls(expand: Boolean) {
@@ -249,10 +288,10 @@ class DynamicIslandPillView(
         if (expand && !isActiveState && !isListeningState) {
             statusText.text = "Zero"
         }
-        animateGeometry(showPill = showPill, showControls = expand)
+        animateGeometry(showPill = showPill, showControls = expand, showWave = isListeningState)
     }
 
-    private fun animateGeometry(showPill: Boolean, showControls: Boolean) {
+    private fun animateGeometry(showPill: Boolean, showControls: Boolean, showWave: Boolean) {
         val targetW = when {
             showControls -> expandedW
             showPill -> activeW
@@ -293,15 +332,19 @@ class DynamicIslandPillView(
 
         if (showPill) {
             statusText.visibility = VISIBLE
-            waveformView.visibility = VISIBLE
             statusText.animate().alpha(1f).setDuration(200).start()
-            waveformView.animate().alpha(1f).setDuration(200).start()
         } else {
             statusText.animate().alpha(0f).setDuration(120).withEndAction {
                 if (!isActiveState && !isListeningState && !isExpandedControls) statusText.visibility = GONE
             }.start()
+        }
+
+        if (showWave) {
+            waveformView.visibility = VISIBLE
+            waveformView.animate().alpha(1f).setDuration(180).start()
+        } else {
             waveformView.animate().alpha(0f).setDuration(120).withEndAction {
-                if (!isActiveState && !isListeningState && !isExpandedControls) waveformView.visibility = GONE
+                if (!isListeningState) waveformView.visibility = GONE
             }.start()
         }
 
@@ -338,36 +381,36 @@ class DynamicIslandPillView(
             )
             leftGlowPaint.shader = RadialGradient(
                 left + dp(20f), (top + bottom) / 2f, (bottom - top) * 1.15f,
-                intArrayOf(Color.parseColor("#99FF5A1F"), Color.TRANSPARENT),
+                intArrayOf(Color.parseColor("#88FF5A1F"), Color.TRANSPARENT),
                 null, Shader.TileMode.CLAMP
             )
             rightGlowPaint.shader = RadialGradient(
                 right - dp(20f), (top + bottom) / 2f, (bottom - top) * 1.05f,
-                intArrayOf(Color.parseColor("#88FF6A1A"), Color.TRANSPARENT),
+                intArrayOf(Color.parseColor("#66FF6A1A"), Color.TRANSPARENT),
                 null, Shader.TileMode.CLAMP
             )
             sheenPaint.shader = LinearGradient(
                 0f, top, 0f, top + (bottom - top) * 0.48f,
-                intArrayOf(Color.parseColor("#42FFFFFF"), Color.TRANSPARENT),
+                intArrayOf(Color.parseColor("#38FFFFFF"), Color.TRANSPARENT),
                 null, Shader.TileMode.CLAMP
             )
-            sweepShader = SweepGradient(
-                cx, (top + bottom) / 2f,
+            // Static clean coral-orange edge border (no rotating animation)
+            borderPaint.shader = LinearGradient(
+                left, top, right, bottom,
                 intArrayOf(
-                    Color.parseColor("#FF3D00"),
-                    Color.parseColor("#FF8C00"),
-                    Color.parseColor("#FFE4B5"),
+                    Color.parseColor("#FF7A45"),
                     Color.parseColor("#FF5A1F"),
-                    Color.parseColor("#3B1206"),
-                    Color.parseColor("#FF3D00")
+                    Color.parseColor("#80321B")
                 ),
-                floatArrayOf(0f, 0.16f, 0.25f, 0.36f, 0.72f, 1f)
+                null, Shader.TileMode.CLAMP
             )
+            innerGlowPaint.shader = borderPaint.shader
         }
     }
 
     fun releaseResources() {
-        borderAnimator.cancel()
+        waveAnimator.cancel()
+        animatedDrawable?.stop()
         widthAnim?.cancel()
         heightAnim?.cancel()
     }
@@ -384,32 +427,25 @@ class DynamicIslandPillView(
         // 1. Glossy obsidian pill body
         canvas.drawRoundRect(pillRect, radius, radius, bodyPaint)
 
-        // 2. Warm orange internal edge glows + top specular sheen
+        // 2. Subtle warm internal edge glows + top specular sheen
         canvas.save()
         canvas.clipPath(clipPath)
-        canvas.drawRect(pillRect, leftGlowPaint)
         if (isActiveState || isListeningState || isExpandedControls) {
+            canvas.drawRect(pillRect, leftGlowPaint)
             canvas.drawRect(pillRect, rightGlowPaint)
         }
         canvas.drawRect(pillRect.left, pillRect.top, pillRect.right, pillRect.top + pillRect.height() * 0.45f, sheenPaint)
 
-        // 3. Child views clipped smoothly inside animated capsule bounds (zero clipping glitches)
+        // 3. Child views clipped smoothly inside animated capsule bounds
         super.dispatchDraw(canvas)
         canvas.restore()
 
-        // 4. Rotating deep-orange glowing border
-        sweepShader?.let { shader ->
-            borderMatrix.setRotate(rotationAngle, pillRect.centerX(), pillRect.centerY())
-            shader.setLocalMatrix(borderMatrix)
+        // 4. Static subtle orange border (brighter while active/listening, zero rotation)
+        innerGlowPaint.alpha = if (isActiveState || isListeningState) 75 else 35
+        canvas.drawRoundRect(pillRect, radius, radius, innerGlowPaint)
 
-            innerGlowPaint.shader = shader
-            innerGlowPaint.alpha = if (isActiveState || isListeningState) 90 else 50
-            canvas.drawRoundRect(pillRect, radius, radius, innerGlowPaint)
-
-            borderPaint.shader = shader
-            borderPaint.alpha = 255
-            canvas.drawRoundRect(pillRect, radius, radius, borderPaint)
-        }
+        borderPaint.alpha = if (isActiveState || isListeningState) 235 else 150
+        canvas.drawRoundRect(pillRect, radius, radius, borderPaint)
     }
 
     private fun makeChip(label: String, bgColor: Int, textColor: Int, onClick: () -> Unit): TextView {
