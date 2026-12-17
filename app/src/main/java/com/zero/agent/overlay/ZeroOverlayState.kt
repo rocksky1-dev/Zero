@@ -66,7 +66,7 @@ object ZeroOverlayState {
         _audioLevel.value = 0f
         val cleaned = headline
             .replace('_', ' ')
-            .replace(Regex("\s+"), " ")
+            .replace(Regex("\\s+"), " ")
             .trim()
             .split(" ")
             .take(3)

@@ -194,11 +194,11 @@ class DeviceToolHandler(private val context: Context) {
                     val snap = service.captureScreenTree(maxNodes = 120)
                     val shutterKeywords = listOf("shutter", "take photo", "take picture", "capture", "record", "shoot", "click photo")
                     var targetNodeId: String? = null
-                    val lines = snap.summary.lines()
+                    val lines = snap.treeText.lines()
                     for (line in lines) {
                         val low = line.lowercase()
                         if (shutterKeywords.any { low.contains(it) }) {
-                            val match = Regex("\[(n\d+)\]").find(line)
+                            val match = Regex("\\[(n\\d+)\\]").find(line)
                             if (match != null) {
                                 targetNodeId = match.groupValues[1]
                                 break
