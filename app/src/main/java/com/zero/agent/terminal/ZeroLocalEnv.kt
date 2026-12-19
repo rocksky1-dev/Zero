@@ -115,8 +115,7 @@ object ZeroLocalEnv {
                 // Must be plain ASCII/UTF-8 single-line text without NUL bytes
                 if (raw.any { it == 0.toByte() || (it < 32 && it != 10.toByte() && it != 13.toByte()) }) return@forEach
                 val target = String(raw, Charsets.UTF_8).trim()
-                if (target.isEmpty() || target.contains('
-') || target.contains('') || target.contains(' ')) return@forEach
+                if (target.isEmpty() || target.contains('\n') || target.contains('\r') || target.contains(' ')) return@forEach
                 val relCandidate = File(f.parentFile, target)
                 val absCandidate = File(target)
                 val targetExists = if (target.startsWith("/")) absCandidate.exists() else relCandidate.exists()
