@@ -41,7 +41,8 @@ object ZeroVoiceController {
         onStart: () -> Unit,
         onResult: (String) -> Unit,
         onError: () -> Unit,
-        allowBusyRetry: Boolean = true
+        allowBusyRetry: Boolean = true,
+        passiveMode: Boolean = false
     ) {
         val appCtx = context.applicationContext
         mainHandler.post {
@@ -51,11 +52,11 @@ object ZeroVoiceController {
             val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             activeAudioManager = am
 
-            // 1. Pause/duck YouTube & media playback cleanly while user speaks.
-            requestTransientFocus(am)
-
-            // 2. Mute system/notification/music streams during Android's mic-start ting-tong beep.
-            muteBeepStreams(am)
+            // In passive wake-word standby, do NOT steal audio focus or mute music (keeps mic alive & fast).
+            if (!passiveMode) {
+                requestTransientFocus(am)
+                muteBeepStreams(am)
+            }
 
             if (!SpeechRecognizer.isRecognitionAvailable(appCtx)) {
                 isStarting = false
@@ -76,8 +77,8 @@ object ZeroVoiceController {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appCtx.packageName)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 700L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 400L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 750L)
             }
 
             val safetyRestore = Runnable { restoreBeepStreams(am) }
@@ -114,9 +115,10 @@ object ZeroVoiceController {
                                 onStart = onStart,
                                 onResult = onResult,
                                 onError = onError,
-                                allowBusyRetry = false
+                                allowBusyRetry = false,
+                                passiveMode = passiveMode
                             )
-                        }, 350L)
+                        }, 180L)
                     } else {
                         onError()
                     }

@@ -9,6 +9,7 @@ import com.zero.agent.accessibility.ZeroAccessibilityService
 import com.zero.agent.device.ZeroNotificationListener
 import com.zero.agent.model.ActionPill
 import com.zero.agent.model.ChatAttachment
+import com.zero.agent.model.TerminalRunLog
 import com.zero.agent.model.ThinkingState
 import com.zero.agent.notifications.ZeroNotificationHelper
 import com.zero.agent.overlay.ZeroCursorOverlay
@@ -49,7 +50,8 @@ data class AgentResult(
     val pills: List<ActionPill>,
     val latencyMs: Long,
     val stoppedByUser: Boolean = false,
-    val attachments: List<ChatAttachment> = emptyList()
+    val attachments: List<ChatAttachment> = emptyList(),
+    val terminalLogs: List<TerminalRunLog> = emptyList()
 )
 
 class ZeroAgentEngine(private val context: Context) {
@@ -256,6 +258,7 @@ class ZeroAgentEngine(private val context: Context) {
 
                 var finalReply = "Done."
                 val collectedAttachments = mutableListOf<ChatAttachment>()
+                val collectedTerminalLogs = mutableListOf<TerminalRunLog>()
                 var lastActionSig = ""
                 var sameActionStreak = 0
                 val repeatableTools = setOf("read_screen", "find_on_screen", "wait_for", "screenshot", "scroll", "back", "update_notch")
@@ -388,6 +391,27 @@ class ZeroAgentEngine(private val context: Context) {
                         }
                         graph.transition(AgentNode.OBSERVE, toolName)
                         val actionOk = toolResultJson.optBoolean("ok", true)
+                        // Collect terminal/shell/Python execution logs for collapsible preview card in chat
+                        if (toolResultJson.has("command") && toolResultJson.has("exit_code")) {
+                            val cmdStr = toolResultJson.optString("command").trim()
+                            val outParts = buildString {
+                                val so = toolResultJson.optString("stdout").trim()
+                                val se = toolResultJson.optString("stderr").trim()
+                                val er = toolResultJson.optString("error").trim()
+                                if (so.isNotEmpty()) append(so)
+                                if (se.isNotEmpty()) { if (isNotEmpty()) append("\n"); append(se) }
+                                if (er.isNotEmpty() && se.isEmpty()) { if (isNotEmpty()) append("\n"); append(er) }
+                            }.take(4000)
+                            if (cmdStr.isNotEmpty()) {
+                                collectedTerminalLogs.add(
+                                    TerminalRunLog(
+                                        command = cmdStr,
+                                        output = outParts.ifBlank { "(no output)" },
+                                        exitCode = toolResultJson.optInt("exit_code", 0)
+                                    )
+                                )
+                            }
+                        }
                         // Collect any attached or generated files (mp4, mp3, wav, zip, txt, png, pdf, etc.) for chat display
                         val attachPath = toolResultJson.optString("attach_file_path")
                             .ifBlank { if (toolName == "zip_files") toolResultJson.optString("zip_path") else "" }
@@ -482,7 +506,7 @@ class ZeroAgentEngine(private val context: Context) {
                 if (autoPilot) {
                     ZeroOverlayState.requestAutoListen()
                 }
-                AgentResult(finalReply, pills.takeLast(6), totalMs, attachments = collectedAttachments.toList())
+                AgentResult(finalReply, pills.takeLast(6), totalMs, attachments = collectedAttachments.toList(), terminalLogs = collectedTerminalLogs.toList())
             }
         } catch (ce: CancellationException) {
             AgentResult("Stopped by user.", pills.takeLast(6), System.currentTimeMillis() - start, stoppedByUser = true)
@@ -526,18 +550,16 @@ class ZeroAgentEngine(private val context: Context) {
                     ZeroLocalShell.runCommand(
                         context = context,
                         command = cmd,
-                        onLiveLine = { line ->
-                            val compact = if (line.length > 22) line.take(20) + "…" else line
-                            ZeroOverlayState.setActing(compact)
+                        onLiveLine = { _ ->
+                            ZeroOverlayState.setActing(if (cmd.contains("python")) "Python" else "Terminal")
                         }
                     )
                 } else {
                     ZeroTermuxBridge.runCommand(
                         context = context,
                         command = cmd,
-                        onLiveLine = { line ->
-                            val compact = if (line.length > 22) line.take(20) + "…" else line
-                            ZeroOverlayState.setActing(compact)
+                        onLiveLine = { _ ->
+                            ZeroOverlayState.setActing(if (cmd.contains("python")) "Python" else "Terminal")
                         }
                     )
                 }

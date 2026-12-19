@@ -4,6 +4,7 @@ import android.content.Context
 import com.zero.agent.model.ActionPill
 import com.zero.agent.model.ChatAttachment
 import com.zero.agent.model.ChatMessage
+import com.zero.agent.model.TerminalRunLog
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -58,6 +59,15 @@ class ZeroChatHistoryStore(context: Context) {
                                     isUser = m.optBoolean("isUser", false),
                                     actionPills = pills,
                                     attachments = atts,
+                                    terminalLogs = run {
+                                        val tlArr = m.optJSONArray("terminalLogs") ?: JSONArray()
+                                        buildList {
+                                            for (k in 0 until tlArr.length()) {
+                                                val t = tlArr.getJSONObject(k)
+                                                add(TerminalRunLog(t.optString("command"), t.optString("output"), t.optInt("exitCode", 0)))
+                                            }
+                                        }
+                                    },
                                     latencyMs = if (m.has("latencyMs") && !m.isNull("latencyMs")) m.optLong("latencyMs") else null,
                                     animateTyping = false
                                 )
@@ -118,12 +128,22 @@ class ZeroChatHistoryStore(context: Context) {
                             .put("sizeBytes", a.sizeBytes)
                     )
                 }
+                val tlArr = JSONArray()
+                m.terminalLogs.forEach { t ->
+                    tlArr.put(
+                        JSONObject()
+                            .put("command", t.command)
+                            .put("output", t.output)
+                            .put("exitCode", t.exitCode)
+                    )
+                }
                 val mObj = JSONObject()
                     .put("id", m.id)
                     .put("text", m.text)
                     .put("isUser", m.isUser)
                     .put("actionPills", pillsArr)
                     .put("attachments", attArr)
+                    .put("terminalLogs", tlArr)
                 if (m.latencyMs != null) mObj.put("latencyMs", m.latencyMs)
                 msgsArr.put(mObj)
             }

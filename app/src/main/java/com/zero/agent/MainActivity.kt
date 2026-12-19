@@ -81,6 +81,24 @@ import com.zero.agent.model.ActionPill
 import androidx.core.content.FileProvider
 import com.zero.agent.model.ChatAttachment
 import com.zero.agent.model.ChatMessage
+import android.content.ContentValues
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.provider.MediaStore
+import android.widget.MediaController
+import android.widget.Toast
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Close
+import com.zero.agent.model.TerminalRunLog
 import com.zero.agent.storage.ChatSession
 import com.zero.agent.storage.ZeroChatHistoryStore
 import com.zero.agent.model.ThinkingState
@@ -376,6 +394,7 @@ fun ZeroHomeScreen() {
                     isUser = false,
                     actionPills = res.pills,
                     attachments = res.attachments,
+                    terminalLogs = res.terminalLogs,
                     latencyMs = res.latencyMs,
                     animateTyping = !res.stoppedByUser
                 )
@@ -1603,6 +1622,14 @@ private fun ChatBubble(msg: ChatMessage) {
                     Spacer(modifier = Modifier.height(8.dp))
                 }
 
+                if (msg.terminalLogs.isNotEmpty() && !msg.isUser) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                        msg.terminalLogs.forEach { log ->
+                            CollapsibleTerminalCard(log)
+                        }
+                    }
+                }
+
                 Text(text = visibleText, fontSize = 14.5.sp, color = CharcoalText, lineHeight = 20.sp)
 
                 if (msg.actionPills.isNotEmpty() && visibleText == msg.text) {
@@ -1883,14 +1910,142 @@ private fun PermissionRow(
 
 
 @Composable
+private fun CollapsibleTerminalCard(log: TerminalRunLog) {
+    var expanded by remember(log.command) { mutableStateOf(false) }
+    val ok = log.exitCode == 0
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF17171A))
+            .border(1.dp, Color(0xFF2D2D32), RoundedCornerShape(10.dp))
+            .animateContentSize()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Terminal,
+                contentDescription = null,
+                tint = Color(0xFFFF8A65),
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = log.command.replace("\n", " "),
+                color = Color(0xFFEAEAF0),
+                fontSize = 11.5.sp,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(if (ok) Color(0xFF1E3A2B) else Color(0xFF421E1E))
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = if (ok) "✓ 0" else "✕ ${log.exitCode}",
+                    color = if (ok) Color(0xFF4ADE80) else Color(0xFFF87171),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = "Toggle output",
+                tint = Color(0xFF9A9AA5),
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        if (expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF101013))
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = "$ ${log.command}",
+                    color = Color(0xFFFFB199),
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = log.output,
+                    color = Color(0xFFD4D4DC),
+                    fontSize = 10.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    lineHeight = 14.sp
+                )
+            }
+        }
+    }
+}
+
+private fun saveFileToDevice(context: Context, att: ChatAttachment) {
+    val src = File(att.path)
+    if (!src.exists()) {
+        Toast.makeText(context, "File not found", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val ext = src.extension.lowercase()
+    val folderLabel = when {
+        ext in setOf("png", "jpg", "jpeg", "webp", "gif") -> "Pictures/Zero"
+        ext in setOf("mp4", "mkv", "webm", "mov") -> "Movies/Zero"
+        ext in setOf("mp3", "wav", "ogg", "m4a", "aac") -> "Music/Zero"
+        else -> "Download/Zero"
+    }
+    runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val collection = when {
+                ext in setOf("png", "jpg", "jpeg", "webp", "gif") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                ext in setOf("mp4", "mkv", "webm", "mov") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                ext in setOf("mp3", "wav", "ogg", "m4a", "aac") -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            }
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, att.name)
+                put(MediaStore.MediaColumns.MIME_TYPE, att.mimeType.ifBlank { "*/*" })
+                put(MediaStore.MediaColumns.RELATIVE_PATH, folderLabel)
+            }
+            val uri = context.contentResolver.insert(collection, values)
+                ?: throw IllegalStateException("Could not create MediaStore entry")
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                src.inputStream().use { it.copyTo(out) }
+            }
+        } else {
+            val pubDir = File(Environment.getExternalStorageDirectory(), folderLabel).apply { mkdirs() }
+            src.copyTo(File(pubDir, att.name), overwrite = true)
+        }
+        Toast.makeText(context, "Saved to $folderLabel/${att.name}", Toast.LENGTH_SHORT).show()
+    }.onFailure {
+        Toast.makeText(context, "Save failed: ${it.message}", Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun formatFileSize(bytes: Long): String = when {
+    bytes >= 1024 * 1024 -> String.format("%.2f MB", bytes / (1024.0 * 1024.0))
+    bytes >= 1024 -> String.format("%.1f KB", bytes / 1024.0)
+    else -> "$bytes B"
+}
+
+@Composable
 private fun ChatAttachmentCard(att: ChatAttachment) {
     val context = LocalContext.current
-    val ext = att.name.substringAfterLast('.', "").uppercase().ifBlank { "FILE" }
-    val sizeText = when {
-        att.sizeBytes >= 1024 * 1024 -> String.format("%.2f MB", att.sizeBytes / (1024.0 * 1024.0))
-        att.sizeBytes >= 1024 -> String.format("%.1f KB", att.sizeBytes / 1024.0)
-        else -> "${att.sizeBytes} B"
-    }
+    val ext = att.name.substringAfterLast('.', "").lowercase()
+    val isImage = ext in setOf("png", "jpg", "jpeg", "webp", "gif")
+    val isVideo = ext in setOf("mp4", "mkv", "webm", "mov")
+    val isAudio = ext in setOf("mp3", "wav", "ogg", "m4a", "aac")
+
     fun launchFile(share: Boolean) {
         runCatching {
             val f = File(att.path)
@@ -1914,36 +2069,313 @@ private fun ChatAttachmentCard(att: ChatAttachment) {
             context.startActivity(intent)
         }
     }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(WarmBg)
-            .border(1.dp, BorderLight, RoundedCornerShape(12.dp))
-            .clickable { launchFile(share = false) }
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFFFFEFEA))
-                .border(1.dp, CoralSoft, RoundedCornerShape(8.dp))
-                .padding(horizontal = 7.dp, vertical = 5.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(ext.take(5), color = CoralOrange, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+
+    var showImageViewer by remember(att.path) { mutableStateOf(false) }
+    var showVideoPlayer by remember(att.path) { mutableStateOf(false) }
+
+    when {
+        isImage -> {
+            val bitmap = remember(att.path) {
+                runCatching { BitmapFactory.decodeFile(att.path) }.getOrNull()
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(WarmBg)
+                    .border(1.dp, BorderLight, RoundedCornerShape(14.dp))
+            ) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = att.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(190.dp)
+                            .clickable { showImageViewer = true }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(att.name, color = CharcoalText, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(formatFileSize(att.sizeBytes), color = MutedText, fontSize = 10.5.sp)
+                    }
+                    IconButton(onClick = { saveFileToDevice(context, att) }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.Download, contentDescription = "Save image", tint = CoralOrange, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = { launchFile(share = true) }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Share image", tint = CharcoalText, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+            if (showImageViewer && bitmap != null) {
+                Dialog(
+                    onDismissRequest = { showImageViewer = false },
+                    properties = DialogProperties(usePlatformDefaultWidth = false)
+                ) {
+                    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = att.name,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize().clickable { showImageViewer = false }
+                        )
+                        Row(
+                            modifier = Modifier.align(Alignment.TopEnd).padding(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            IconButton(
+                                onClick = { saveFileToDevice(context, att) },
+                                modifier = Modifier.clip(CircleShape).background(Color(0x99000000))
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = "Save", tint = Color.White)
+                            }
+                            IconButton(
+                                onClick = { showImageViewer = false },
+                                modifier = Modifier.clip(CircleShape).background(Color(0x99000000))
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
         }
-        Spacer(modifier = Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(att.name, color = CharcoalText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Text(sizeText, color = MutedText, fontSize = 11.sp)
+
+        isVideo -> {
+            val thumb = remember(att.path) {
+                runCatching {
+                    val mmr = MediaMetadataRetriever()
+                    mmr.setDataSource(att.path)
+                    val frame = mmr.getFrameAtTime(0)
+                    mmr.release()
+                    frame
+                }.getOrNull()
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(WarmBg)
+                    .border(1.dp, BorderLight, RoundedCornerShape(14.dp))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp)
+                        .background(Color(0xFF141416))
+                        .clickable { showVideoPlayer = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (thumb != null) {
+                        Image(
+                            bitmap = thumb.asImageBitmap(),
+                            contentDescription = att.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xCC000000))
+                            .border(1.5.dp, Color.White, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Play video",
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(att.name, color = CharcoalText, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text("VIDEO • ${formatFileSize(att.sizeBytes)}", color = MutedText, fontSize = 10.5.sp)
+                    }
+                    IconButton(onClick = { saveFileToDevice(context, att) }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.Download, contentDescription = "Save video", tint = CoralOrange, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = { launchFile(share = true) }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Share video", tint = CharcoalText, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+            if (showVideoPlayer) {
+                Dialog(
+                    onDismissRequest = { showVideoPlayer = false },
+                    properties = DialogProperties(usePlatformDefaultWidth = false)
+                ) {
+                    Box(modifier = Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                        AndroidView(
+                            factory = { ctx ->
+                                VideoView(ctx).apply {
+                                    val mc = MediaController(ctx)
+                                    mc.setAnchorView(this)
+                                    setMediaController(mc)
+                                    setVideoURI(Uri.fromFile(File(att.path)))
+                                    setOnPreparedListener { start() }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.align(Alignment.TopEnd).padding(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            IconButton(
+                                onClick = { saveFileToDevice(context, att) },
+                                modifier = Modifier.clip(CircleShape).background(Color(0x99000000))
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = "Save", tint = Color.White)
+                            }
+                            IconButton(
+                                onClick = { showVideoPlayer = false },
+                                modifier = Modifier.clip(CircleShape).background(Color(0x99000000))
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
         }
-        IconButton(onClick = { launchFile(share = false) }, modifier = Modifier.size(30.dp)) {
-            Icon(Icons.Rounded.OpenInNew, contentDescription = "Open file", tint = CharcoalText, modifier = Modifier.size(16.dp))
+
+        isAudio -> {
+            var isPlaying by remember(att.path) { mutableStateOf(false) }
+            var progress by remember(att.path) { mutableStateOf(0f) }
+            val mediaPlayer = remember(att.path) { MediaPlayer() }
+            var prepared by remember(att.path) { mutableStateOf(false) }
+
+            DisposableEffect(att.path) {
+                onDispose {
+                    runCatching { mediaPlayer.release() }
+                }
+            }
+            LaunchedEffect(isPlaying) {
+                while (isPlaying) {
+                    val dur = mediaPlayer.duration.coerceAtLeast(1)
+                    progress = (mediaPlayer.currentPosition.toFloat() / dur).coerceIn(0f, 1f)
+                    if (!mediaPlayer.isPlaying) {
+                        isPlaying = false
+                        progress = 0f
+                    }
+                    delay(150L)
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(WarmBg)
+                    .border(1.dp, BorderLight, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(CoralOrange)
+                        .clickable {
+                            runCatching {
+                                if (!prepared) {
+                                    mediaPlayer.setDataSource(att.path)
+                                    mediaPlayer.prepare()
+                                    mediaPlayer.setOnCompletionListener {
+                                        isPlaying = false
+                                        progress = 0f
+                                    }
+                                    prepared = true
+                                }
+                                if (mediaPlayer.isPlaying) {
+                                    mediaPlayer.pause()
+                                    isPlaying = false
+                                } else {
+                                    mediaPlayer.start()
+                                    isPlaying = true
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = "Play/Pause audio",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(att.name, color = CharcoalText, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        color = CoralOrange,
+                        trackColor = BorderLight,
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text("${ext.uppercase()} • ${formatFileSize(att.sizeBytes)}", color = MutedText, fontSize = 10.sp)
+                }
+                IconButton(onClick = { saveFileToDevice(context, att) }, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Rounded.Download, contentDescription = "Save audio", tint = CoralOrange, modifier = Modifier.size(17.dp))
+                }
+                IconButton(onClick = { launchFile(share = true) }, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Rounded.Share, contentDescription = "Share audio", tint = CharcoalText, modifier = Modifier.size(15.dp))
+                }
+            }
         }
-        IconButton(onClick = { launchFile(share = true) }, modifier = Modifier.size(30.dp)) {
-            Icon(Icons.Rounded.Share, contentDescription = "Share file", tint = CoralOrange, modifier = Modifier.size(16.dp))
+
+        else -> {
+            val badge = ext.uppercase().ifBlank { "FILE" }.take(5)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(WarmBg)
+                    .border(1.dp, BorderLight, RoundedCornerShape(12.dp))
+                    .clickable { launchFile(share = false) }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFFFFEFEA))
+                        .border(1.dp, CoralSoft, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 7.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(badge, color = CoralOrange, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(att.name, color = CharcoalText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(formatFileSize(att.sizeBytes), color = MutedText, fontSize = 11.sp)
+                }
+                IconButton(onClick = { saveFileToDevice(context, att) }, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Rounded.Download, contentDescription = "Save file", tint = CoralOrange, modifier = Modifier.size(17.dp))
+                }
+                IconButton(onClick = { launchFile(share = false) }, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Rounded.OpenInNew, contentDescription = "Open file", tint = CharcoalText, modifier = Modifier.size(16.dp))
+                }
+                IconButton(onClick = { launchFile(share = true) }, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Rounded.Share, contentDescription = "Share file", tint = CoralOrange, modifier = Modifier.size(16.dp))
+                }
+            }
         }
     }
 }

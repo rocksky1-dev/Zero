@@ -71,11 +71,11 @@ class DynamicIslandPillView(
     private var isExpandedControls = false
 
     // Sleek compact dimensions
-    private val collapsedSize = dp(32f)
-    private val activeW = dp(166f)
-    private val activeH = dp(34f)
-    private val expandedW = dp(196f)
-    private val expandedH = dp(72f)
+    private val collapsedSize = dp(30f)
+    private val activeW = dp(114f)
+    private val activeH = dp(28f)
+    private val expandedW = dp(152f)
+    private val expandedH = dp(62f)
 
     private var currentW = collapsedSize
     private var currentH = collapsedSize
@@ -113,8 +113,8 @@ class DynamicIslandPillView(
         val contentColumn = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            layoutParams = LayoutParams(expandedW.toInt(), LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
-            setPadding(dp(8f).toInt(), dp(6f).toInt(), dp(8f).toInt(), dp(5f).toInt())
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+            setPadding(dp(6f).toInt(), dp(5f).toInt(), dp(6f).toInt(), dp(4f).toInt())
         }
 
         topRow = LinearLayout(context).apply {
@@ -122,14 +122,14 @@ class DynamicIslandPillView(
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(22f).toInt()
+                dp(18f).toInt()
             ).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
             }
         }
 
         logoContainer = FrameLayout(context).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(20f).toInt(), dp(20f).toInt())
+            layoutParams = LinearLayout.LayoutParams(dp(18f).toInt(), dp(18f).toInt())
         }
 
         staticLogoIcon = ImageView(context).apply {
@@ -160,14 +160,16 @@ class DynamicIslandPillView(
         statusText = TextView(context).apply {
             text = "Zero"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             maxLines = 1
+            maxWidth = dp(78f).toInt()
+            gravity = Gravity.CENTER_VERTICAL
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(7f).toInt(), 0, dp(7f).toInt(), 0)
+            setPadding(dp(6f).toInt(), 0, dp(2f).toInt(), 0)
             alpha = 0f
             visibility = GONE
-            layoutParams = LinearLayout.LayoutParams(dp(96f).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         }
 
         waveformView = object : View(context) {
@@ -212,13 +214,13 @@ class DynamicIslandPillView(
             gravity = Gravity.CENTER
             alpha = 0f
             visibility = GONE
-            setPadding(0, dp(9f).toInt(), 0, dp(2f).toInt())
+            setPadding(0, dp(7f).toInt(), 0, dp(1f).toInt())
         }
         expandedRow.addView(makeChip("Off", Color.parseColor("#FF5A36"), Color.WHITE) {
             toggleControls(false)
             onOffClick()
         })
-        expandedRow.addView(spacer(dp(8f).toInt()))
+        expandedRow.addView(spacer(dp(6f).toInt()))
         expandedRow.addView(makeChip("Open", Color.parseColor("#2A211F"), Color.WHITE) {
             toggleControls(false)
             onOpenAppClick()
@@ -252,7 +254,7 @@ class DynamicIslandPillView(
         isListeningState = status.isListening
         isAccessibilityOffState = status.isAccessibilityOff
 
-        if (status.isActive || status.isListening) {
+        if (status.isActive && !status.isListening) {
             statusText.text = status.text
         } else if (isExpandedControls) {
             statusText.text = "Zero"

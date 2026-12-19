@@ -12,6 +12,12 @@ data class ChatAttachment(
     val sizeBytes: Long = 0L
 )
 
+data class TerminalRunLog(
+    val command: String,
+    val output: String,
+    val exitCode: Int = 0
+)
+
 data class ThinkingState(
     val isActive: Boolean = false,
     val headline: String = "Thinking...",
@@ -25,6 +31,7 @@ data class ChatMessage(
     val isUser: Boolean,
     val actionPills: List<ActionPill> = emptyList(),
     val attachments: List<ChatAttachment> = emptyList(),
+    val terminalLogs: List<TerminalRunLog> = emptyList(),
     val latencyMs: Long? = null,
     val animateTyping: Boolean = false
 )

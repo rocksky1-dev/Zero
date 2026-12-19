@@ -245,7 +245,7 @@ class ZeroFloatingService : Service() {
 
         // Don't interrupt an active thinking/acting step with the mic loop.
         val cur = ZeroOverlayState.status.value
-        if (cur.isActive && !cur.isListening) {
+        if (cur.isActive && !cur.isListening && !cur.isAccessibilityOff) {
             scheduleNextWakeCycle(800L)
             return
         }
@@ -255,8 +255,12 @@ class ZeroFloatingService : Service() {
         )
         isServiceListening = true
 
+        mainHandler.removeCallbacks(micWatchdogRunnable)
+        mainHandler.postDelayed(micWatchdogRunnable, 12_000L)
+
         ZeroVoiceController.startSilentListening(
             context = this,
+            passiveMode = !isWakeArmed(),
             onStart = {
                 isServiceListening = true
                 if (isWakeArmed()) {
@@ -264,6 +268,7 @@ class ZeroFloatingService : Service() {
                 }
             },
             onResult = { spoken ->
+                mainHandler.removeCallbacks(micWatchdogRunnable)
                 isServiceListening = false
                 when (val wake = parseWakeCommand(spoken)) {
                     is WakeResult.Command -> {
@@ -271,30 +276,31 @@ class ZeroFloatingService : Service() {
                         ZeroOverlayState.setActing("Thinking…")
                         ZeroOverlayState.emitSpokenCommand(wake.text)
                         // Resume passive standby after task settles.
-                        scheduleNextWakeCycle(1200L)
+                        scheduleNextWakeCycle(350L)
                     }
                     is WakeResult.ArmedOnly -> {
                         armedUntilMs = System.currentTimeMillis() + ARMED_WINDOW_MS
                         ZeroOverlayState.setListening()
-                        scheduleNextWakeCycle(200L)
+                        scheduleNextWakeCycle(80L)
                     }
                     is WakeResult.Ignored -> {
                         // Ignore speech without "Zero" wake word and keep mic running silently.
-                        if (!isWakeArmed()) {
+                        if (!isWakeArmed() && !ZeroOverlayState.status.value.isAccessibilityOff) {
                             ZeroOverlayState.setIdle()
                         }
-                        scheduleNextWakeCycle(320L)
+                        scheduleNextWakeCycle(80L)
                     }
                 }
             },
             onError = {
+                mainHandler.removeCallbacks(micWatchdogRunnable)
                 isServiceListening = false
-                if (!isWakeArmed()) {
+                if (!isWakeArmed() && !ZeroOverlayState.status.value.isAccessibilityOff) {
                     ZeroOverlayState.setIdle()
                 }
-                // Auto-restart silently so the Auto-Pilot microphone never dies permanently.
+                // Fast auto-restart so the Auto-Pilot microphone stays alive.
                 if (autoPilotLoopActive) {
-                    scheduleNextWakeCycle(550L)
+                    scheduleNextWakeCycle(180L)
                 }
             }
         )

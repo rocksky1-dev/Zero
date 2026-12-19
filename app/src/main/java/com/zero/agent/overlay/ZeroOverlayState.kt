@@ -69,11 +69,11 @@ object ZeroOverlayState {
             .replace(Regex("\\s+"), " ")
             .trim()
             .split(" ")
-            .take(3)
+            .take(2)
             .joinToString(" ")
         val compact = when {
             cleaned.isBlank() -> "Working…"
-            cleaned.length > 20 -> cleaned.take(18).trimEnd() + "…"
+            cleaned.length > 13 -> cleaned.take(11).trimEnd() + "…"
             else -> cleaned
         }
         _status.value = OverlayStatus(text = compact, isActive = true, isListening = false)
