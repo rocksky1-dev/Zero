@@ -8,6 +8,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 
@@ -29,6 +30,12 @@ object ZeroLocalShell {
         timeoutMs: Long = 180_000L,
         onLiveLine: (String) -> Unit = {}
     ): TermuxResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val readlineLib = File(ZeroLocalEnv.getPrefixDir(context), "lib/libreadline.so.8")
+            if (readlineLib.exists() && readlineLib.length() in 1..256L) {
+                ZeroLocalEnv.repairBrokenSymlinks(context)
+            }
+        }
         val shell = ZeroLocalEnv.getShellBinary(context)
         if (!shell.exists() || !shell.canExecute()) {
             return@withContext TermuxResult(

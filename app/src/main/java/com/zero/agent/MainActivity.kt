@@ -82,7 +82,10 @@ import androidx.core.content.FileProvider
 import com.zero.agent.model.ChatAttachment
 import com.zero.agent.model.ChatMessage
 import android.content.ContentValues
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import com.caverock.androidsvg.SVG
 import android.media.MediaMetadataRetriever
 import android.provider.MediaStore
 import android.widget.MediaController
@@ -1998,8 +2001,11 @@ private fun saveFileToDevice(context: Context, att: ChatAttachment) {
         return
     }
     val ext = src.extension.lowercase()
+    val isSvg = ext == "svg"
+    val outName = if (isSvg) src.nameWithoutExtension + ".png" else att.name
+    val outMime = if (isSvg) "image/png" else att.mimeType.ifBlank { "*/*" }
     val folderLabel = when {
-        ext in setOf("png", "jpg", "jpeg", "webp", "gif") -> "Pictures/Zero"
+        isSvg || ext in setOf("png", "jpg", "jpeg", "webp", "gif") -> "Pictures/Zero"
         ext in setOf("mp4", "mkv", "webm", "mov") -> "Movies/Zero"
         ext in setOf("mp3", "wav", "ogg", "m4a", "aac") -> "Music/Zero"
         else -> "Download/Zero"
@@ -2007,29 +2013,62 @@ private fun saveFileToDevice(context: Context, att: ChatAttachment) {
     runCatching {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val collection = when {
-                ext in setOf("png", "jpg", "jpeg", "webp", "gif") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                isSvg || ext in setOf("png", "jpg", "jpeg", "webp", "gif") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
                 ext in setOf("mp4", "mkv", "webm", "mov") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                 ext in setOf("mp3", "wav", "ogg", "m4a", "aac") -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
                 else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
             }
             val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, att.name)
-                put(MediaStore.MediaColumns.MIME_TYPE, att.mimeType.ifBlank { "*/*" })
+                put(MediaStore.MediaColumns.DISPLAY_NAME, outName)
+                put(MediaStore.MediaColumns.MIME_TYPE, outMime)
                 put(MediaStore.MediaColumns.RELATIVE_PATH, folderLabel)
             }
             val uri = context.contentResolver.insert(collection, values)
                 ?: throw IllegalStateException("Could not create MediaStore entry")
             context.contentResolver.openOutputStream(uri)?.use { out ->
-                src.inputStream().use { it.copyTo(out) }
+                if (isSvg) {
+                    val bmp = renderSvgToBitmap(src) ?: throw IllegalStateException("SVG render failed")
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    bmp.recycle()
+                } else {
+                    src.inputStream().use { it.copyTo(out) }
+                }
             }
         } else {
             val pubDir = File(Environment.getExternalStorageDirectory(), folderLabel).apply { mkdirs() }
-            src.copyTo(File(pubDir, att.name), overwrite = true)
+            val dst = File(pubDir, outName)
+            if (isSvg) {
+                val bmp = renderSvgToBitmap(src) ?: throw IllegalStateException("SVG render failed")
+                dst.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                bmp.recycle()
+            } else {
+                src.copyTo(dst, overwrite = true)
+            }
         }
-        Toast.makeText(context, "Saved to $folderLabel/${att.name}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Saved to $folderLabel/$outName", Toast.LENGTH_SHORT).show()
     }.onFailure {
         Toast.makeText(context, "Save failed: ${it.message}", Toast.LENGTH_SHORT).show()
     }
+}
+
+
+private fun renderSvgToBitmap(file: File, targetWidth: Int = 1024): Bitmap? {
+    return runCatching {
+        file.inputStream().use { input ->
+            val svg = SVG.getFromInputStream(input)
+            val docW = svg.documentWidth
+            val docH = svg.documentHeight
+            val aspect = if (docW > 0f && docH > 0f) (docH / docW) else 1f
+            val w = targetWidth.coerceIn(256, 2048)
+            val h = (w * aspect).toInt().coerceIn(256, 2048)
+            svg.setDocumentWidth(w.toFloat())
+            svg.setDocumentHeight(h.toFloat())
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            svg.renderToCanvas(canvas)
+            bmp
+        }
+    }.getOrNull()
 }
 
 private fun formatFileSize(bytes: Long): String = when {
@@ -2042,7 +2081,8 @@ private fun formatFileSize(bytes: Long): String = when {
 private fun ChatAttachmentCard(att: ChatAttachment) {
     val context = LocalContext.current
     val ext = att.name.substringAfterLast('.', "").lowercase()
-    val isImage = ext in setOf("png", "jpg", "jpeg", "webp", "gif")
+    val isSvg = ext == "svg"
+    val isImage = ext in setOf("png", "jpg", "jpeg", "webp", "gif", "svg")
     val isVideo = ext in setOf("mp4", "mkv", "webm", "mov")
     val isAudio = ext in setOf("mp3", "wav", "ogg", "m4a", "aac")
 
@@ -2076,7 +2116,8 @@ private fun ChatAttachmentCard(att: ChatAttachment) {
     when {
         isImage -> {
             val bitmap = remember(att.path) {
-                runCatching { BitmapFactory.decodeFile(att.path) }.getOrNull()
+                if (isSvg) renderSvgToBitmap(File(att.path))
+                else runCatching { BitmapFactory.decodeFile(att.path) }.getOrNull()
             }
             Column(
                 modifier = Modifier

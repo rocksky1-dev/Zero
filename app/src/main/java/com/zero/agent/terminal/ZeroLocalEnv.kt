@@ -3,6 +3,7 @@ package com.zero.agent.terminal
 import android.content.Context
 import android.os.Build
 import android.system.Os
+import android.system.OsConstants
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -83,6 +84,56 @@ object ZeroLocalEnv {
         val bash = File(prefix, "bin/bash")
         if (bash.exists()) return bash
         return File(prefix, "bin/sh")
+    }
+
+
+    /**
+     * Converts zip-extracted symlink stub files (e.g. 18-byte "libreadline.so.8" containing
+     * "libreadline.so.8.2") into real POSIX symlinks so Android linker64 can load shared libs.
+     */
+    fun repairBrokenSymlinks(context: Context): Int {
+        val prefix = getPrefixDir(context)
+        if (!prefix.exists()) return 0
+        var fixed = 0
+        val dirs = listOf(
+            File(prefix, "lib"),
+            File(prefix, "bin"),
+            File(prefix, "libexec"),
+            File(prefix, "sbin")
+        )
+        for (dir in dirs) {
+            if (!dir.exists()) continue
+            dir.walkTopDown().maxDepth(3).forEach { f ->
+                if (!f.isFile) return@forEach
+                val len = f.length()
+                if (len !in 1..256L) return@forEach
+                val isSymlink = runCatching {
+                    OsConstants.S_ISLNK(Os.lstat(f.absolutePath).st_mode)
+                }.getOrDefault(false)
+                if (isSymlink) return@forEach
+                val raw = runCatching { f.readBytes() }.getOrNull() ?: return@forEach
+                // Must be plain ASCII/UTF-8 single-line text without NUL bytes
+                if (raw.any { it == 0.toByte() || (it < 32 && it != 10.toByte() && it != 13.toByte()) }) return@forEach
+                val target = String(raw, Charsets.UTF_8).trim()
+                if (target.isEmpty() || target.contains('
+') || target.contains('') || target.contains(' ')) return@forEach
+                val relCandidate = File(f.parentFile, target)
+                val absCandidate = File(target)
+                val targetExists = if (target.startsWith("/")) absCandidate.exists() else relCandidate.exists()
+                if (targetExists && target != f.name) {
+                    runCatching {
+                        val tmpName = f.absolutePath
+                        f.delete()
+                        Os.symlink(target, tmpName)
+                        fixed++
+                    }
+                }
+            }
+        }
+        if (fixed > 0) {
+            appendLog("[repair] Restored $fixed broken POSIX symlinks")
+        }
+        return fixed
     }
 
     fun isInstalled(context: Context): Boolean {
@@ -400,6 +451,7 @@ object ZeroLocalEnv {
                 }
             }
             appendLog("[config] Linked $linked binaries")
+            repairBrokenSymlinks(context)
 
             // 2. Ensure core directories & permissions (0755)
             listOf(prefix, home, tmpDir, etcDir, File(prefix, "bin")).forEach { dir ->

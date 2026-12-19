@@ -378,7 +378,7 @@ class ZeroFloatingService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = (8 * density).toInt()
+            y = (34 * density).toInt()
         }
 
         val view = DynamicIslandPillView(
@@ -430,7 +430,7 @@ class ZeroFloatingService : Service() {
                     if (kotlin.math.abs(dx) > 12 || kotlin.math.abs(dy) > 12) {
                         dragged = true
                         params.x = startX + dx
-                        params.y = (startY + dy).coerceAtLeast((4 * density).toInt())
+                        params.y = (startY + dy).coerceAtLeast((24 * density).toInt())
                         windowManager?.updateViewLayout(v, params)
                         true
                     } else false
