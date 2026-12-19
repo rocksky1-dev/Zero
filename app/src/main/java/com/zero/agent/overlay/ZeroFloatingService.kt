@@ -117,6 +117,14 @@ class ZeroFloatingService : Service() {
         }
     }
 
+    private val micWatchdogRunnable = Runnable {
+        if (autoPilotLoopActive && isServiceListening) {
+            isServiceListening = false
+            ZeroVoiceController.stop()
+            scheduleNextWakeCycle(150L)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
@@ -336,6 +344,7 @@ class ZeroFloatingService : Service() {
         armedUntilMs = 0L
         ZeroOverlayState.onAutoListenRequested = null
         mainHandler.removeCallbacks(nextListenRunnable)
+        mainHandler.removeCallbacks(micWatchdogRunnable)
         isServiceListening = false
         ZeroVoiceController.stop()
         scope.cancel()
