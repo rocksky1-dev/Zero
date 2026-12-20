@@ -17,6 +17,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
+import android.view.View
 import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
@@ -25,6 +26,7 @@ import com.zero.agent.MainActivity
 import com.zero.agent.R
 import com.zero.agent.accessibility.ZeroAccessibilityService
 import com.zero.agent.voice.ZeroVoiceController
+import com.zero.agent.tv.ZeroTvConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -142,7 +144,14 @@ class ZeroFloatingService : Service() {
 
         scope.launch {
             ZeroOverlayState.status.collectLatest { status ->
+                val isTvMode = ZeroTvConfig.getRole(this@ZeroFloatingService) == "tv"
                 pillView?.updateStatus(status)
+                if (isTvMode) {
+                    val showOnTv = status.isActive && !status.isAccessibilityOff
+                    pillView?.visibility = if (showOnTv) View.VISIBLE else View.GONE
+                } else {
+                    pillView?.visibility = View.VISIBLE
+                }
                 val keepAwake = status.isActive && !status.isListening && !status.isAccessibilityOff
                 val pv = pillView
                 val lp = layoutParams
@@ -168,9 +177,10 @@ class ZeroFloatingService : Service() {
         // Live monitor: if Accessibility turns off while Zero/Auto-Pilot is running, alert immediately on the notch.
         scope.launch {
             ZeroAccessibilityService.isConnected.collectLatest { connected ->
-                if (!connected) {
+                val isTvMode = ZeroTvConfig.getRole(this@ZeroFloatingService) == "tv"
+                if (!connected && !isTvMode) {
                     ZeroOverlayState.setAccessibilityOff()
-                } else if (ZeroOverlayState.status.value.isAccessibilityOff) {
+                } else if (connected && ZeroOverlayState.status.value.isAccessibilityOff) {
                     ZeroOverlayState.setIdle()
                 }
             }
@@ -378,7 +388,8 @@ class ZeroFloatingService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = (34 * density).toInt()
+            val isTvMode = ZeroTvConfig.getRole(this@ZeroFloatingService) == "tv"
+            y = if (isTvMode) (14 * density).toInt() else (34 * density).toInt()
         }
 
         val view = DynamicIslandPillView(
@@ -443,6 +454,10 @@ class ZeroFloatingService : Service() {
             }
         }
 
+        if (ZeroTvConfig.getRole(this) == "tv") {
+            val st = ZeroOverlayState.status.value
+            view.visibility = if (st.isActive && !st.isAccessibilityOff) View.VISIBLE else View.GONE
+        }
         layoutParams = params
         pillView = view
         runCatching { windowManager?.addView(view, params) }

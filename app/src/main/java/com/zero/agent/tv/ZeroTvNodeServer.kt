@@ -6,6 +6,8 @@ import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.util.Base64
 import com.zero.agent.accessibility.ZeroAccessibilityService
@@ -37,6 +39,21 @@ object ZeroTvNodeServer {
 
     private var serverSocket: ServerSocket? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val autoHideRunnable = Runnable {
+        ZeroOverlayState.setIdle()
+    }
+
+    private fun showNotchForTask(text: String, timeoutMs: Long = 14_000L) {
+        mainHandler.removeCallbacks(autoHideRunnable)
+        ZeroOverlayState.setActing(text)
+        mainHandler.postDelayed(autoHideRunnable, timeoutMs)
+    }
+
+    private fun hideNotchNow() {
+        mainHandler.removeCallbacks(autoHideRunnable)
+        ZeroOverlayState.setIdle()
+    }
 
     fun start(context: Context, port: Int = ZeroTvConfig.DEFAULT_PORT) {
         if (_state.value.running) return
@@ -46,7 +63,7 @@ object ZeroTvNodeServer {
                 val ss = ServerSocket(port)
                 serverSocket = ss
                 _state.value = TvServerState(running = true, lastActivity = "TV Node Online")
-                ZeroOverlayState.setActing("TV Ready")
+                hideNotchNow()
                 while (!ss.isClosed) {
                     val client = runCatching { ss.accept() }.getOrNull() ?: break
                     scope.launch { handleClient(appCtx, client) }
@@ -60,6 +77,7 @@ object ZeroTvNodeServer {
     fun stop() {
         runCatching { serverSocket?.close() }
         serverSocket = null
+        hideNotchNow()
         _state.value = TvServerState(running = false, lastActivity = "Stopped")
     }
 
@@ -143,7 +161,7 @@ object ZeroTvNodeServer {
                     pairedConnected = true,
                     lastActivity = "Mobile Paired ($clientIp)"
                 )
-                ZeroOverlayState.setActing("Connected")
+                hideNotchNow()
                 JSONObject().put("ok", true).put("token", token).put("model", Build.MODEL)
             } else {
                 JSONObject().put("ok", false).put("error", "Invalid 6-digit pairing code.")
@@ -170,15 +188,27 @@ object ZeroTvNodeServer {
         return runCatching {
             val svc = ZeroAccessibilityService.instance
             when (action) {
+                "tv_task_end" -> {
+                    hideNotchNow()
+                    _state.value = _state.value.copy(lastActivity = "Idle")
+                    JSONObject().put("ok", true).put("notch", "hidden")
+                }
+
                 "tv_notch_status" -> {
-                    val text = args.optString("text", "Working…")
-                    ZeroOverlayState.setActing(text)
-                    JSONObject().put("ok", true).put("notch", text)
+                    val hide = args.optBoolean("hide", false)
+                    val text = args.optString("text", "").trim()
+                    if (hide || text.isEmpty() || text.equals("idle", true) || text.equals("done", true)) {
+                        hideNotchNow()
+                        JSONObject().put("ok", true).put("notch", "hidden")
+                    } else {
+                        showNotchForTask(text)
+                        JSONObject().put("ok", true).put("notch", text)
+                    }
                 }
 
                 "tv_read_screen" -> {
                     if (svc == null) return@runCatching JSONObject().put("ok", false).put("error", "Enable Zero Accessibility on TV.")
-                    ZeroOverlayState.setActing("Reading TV")
+                    showNotchForTask("Reading TV")
                     val snap = svc.captureScreenTree(maxNodes = 120)
                     JSONObject().put("ok", true)
                         .put("package", snap.packageName)
@@ -194,7 +224,7 @@ object ZeroTvNodeServer {
                     if (coords != null) {
                         ZeroCursorOverlay.moveToAndTap(context, coords.first, coords.second)
                     }
-                    ZeroOverlayState.setActing("Clicking")
+                    showNotchForTask("Clicking")
                     val ok = svc.tap(nodeId, x, y)
                     val after = svc.captureScreenTree(maxNodes = 80)
                     JSONObject().put("ok", ok).put("post_package", after.packageName).put("screen_after", after.treeText)
@@ -204,7 +234,7 @@ object ZeroTvNodeServer {
                     if (svc == null) return@runCatching JSONObject().put("ok", false).put("error", "Enable Zero Accessibility on TV.")
                     val nodeId = args.optString("node_id").takeIf { it.isNotBlank() }
                     val text = args.optString("text")
-                    ZeroOverlayState.setActing("Typing")
+                    showNotchForTask("Typing")
                     val ok = svc.typeText(nodeId, text)
                     JSONObject().put("ok", ok).put("typed", text)
                 }
@@ -212,7 +242,7 @@ object ZeroTvNodeServer {
                 "tv_scroll" -> {
                     if (svc == null) return@runCatching JSONObject().put("ok", false).put("error", "Enable Zero Accessibility on TV.")
                     val dir = args.optString("direction", "down")
-                    ZeroOverlayState.setActing("Scrolling")
+                    showNotchForTask("Scrolling")
                     val ok = svc.scrollDirection(dir)
                     JSONObject().put("ok", ok).put("direction", dir)
                 }
@@ -220,7 +250,7 @@ object ZeroTvNodeServer {
                 "tv_press_key" -> {
                     val key = args.optString("key", "home").lowercase()
                     val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                    ZeroOverlayState.setActing(key)
+                    showNotchForTask(key)
                     val ok = when (key) {
                         "home" -> svc?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) ?: false
                         "back" -> svc?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) ?: false
@@ -235,7 +265,7 @@ object ZeroTvNodeServer {
 
                 "tv_open_app" -> {
                     val name = args.optString("app_name")
-                    ZeroOverlayState.setActing("Open $name")
+                    showNotchForTask("Open $name")
                     val res = svc?.openApp(name) ?: run {
                         val direct = context.packageManager.getLaunchIntentForPackage(name)
                         if (direct != null) {
@@ -250,7 +280,7 @@ object ZeroTvNodeServer {
                 "tv_play_youtube" -> {
                     val query = args.optString("query").trim()
                     val url = args.optString("url").trim()
-                    ZeroOverlayState.setActing("YouTube")
+                    showNotchForTask("YouTube")
                     val intent = if (url.isNotBlank()) {
                         Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
                     } else {
@@ -273,7 +303,7 @@ object ZeroTvNodeServer {
 
                 "tv_screenshot" -> {
                     if (svc == null) return@runCatching JSONObject().put("ok", false).put("error", "Enable Zero Accessibility on TV.")
-                    ZeroOverlayState.setActing("Screenshot")
+                    showNotchForTask("Screenshot")
                     val snap = svc.captureScreenTree(maxNodes = 120)
                     val jpegBytes = runBlocking { svc.captureScreenshotJpegBytes(maxWidth = 1280, quality = 72) }
                     val res = JSONObject()

@@ -90,6 +90,8 @@ class ZeroAgentEngine(private val context: Context) {
     private var activeCall: Call? = null
     @Volatile
     private var activeJob: Job? = null
+    @Volatile
+    private var usedTvInRun: Boolean = false
 
     private val _thinkingState = MutableStateFlow(ThinkingState())
     val thinkingState = _thinkingState.asStateFlow()
@@ -103,6 +105,7 @@ class ZeroAgentEngine(private val context: Context) {
         activeJob?.cancel()
         _thinkingState.value = ThinkingState(isActive = false)
         ZeroCursorOverlay.hide()
+        usedTvInRun = false
         ZeroOverlayState.setIdle()
     }
 
@@ -520,6 +523,10 @@ class ZeroAgentEngine(private val context: Context) {
             if (!ZeroOverlayState.status.value.isListening) {
                 ZeroOverlayState.setIdle()
             }
+            if (usedTvInRun) {
+                usedTvInRun = false
+                ZeroTvClient.notifyTaskEndAsync(context)
+            }
             activeCall = null
             activeJob = null
         }
@@ -807,7 +814,7 @@ class ZeroAgentEngine(private val context: Context) {
                 "email" -> emailHandler.execute(toolName, args)
                 "calendar" -> calendarHandler.execute(toolName, args)
                 "device" -> deviceHandler.execute(toolName, args)
-                "tv" -> ZeroTvClient.executeSync(context, toolName, args)
+                "tv" -> { usedTvInRun = true; ZeroTvClient.executeSync(context, toolName, args) }
                 "media" -> mediaHandler.execute(toolName, args)
                 "web" -> webHandler.execute(toolName, args)
                 "code" -> codeHandler.execute(toolName, args)

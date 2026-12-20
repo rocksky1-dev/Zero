@@ -129,4 +129,22 @@ object ZeroTvClient {
             JSONObject().put("ok", false).put("error", "TV unreachable ($ip:$port): ${it.message}")
         }
     }
+
+    fun notifyTaskEndAsync(context: Context) {
+        val ip = ZeroTvConfig.getPairedTvIp(context)
+        val port = ZeroTvConfig.getPairedTvPort(context)
+        val token = ZeroTvConfig.getPairedTvToken(context)
+        if (ip.isBlank() || token.isBlank()) return
+        Thread {
+            runCatching {
+                val payload = JSONObject().put("action", "tv_task_end").put("args", JSONObject()).toString()
+                val req = Request.Builder()
+                    .url("http://$ip:$port/action")
+                    .addHeader("X-Zero-Token", token)
+                    .post(payload.toRequestBody(jsonType))
+                    .build()
+                pingClient.newCall(req).execute().close()
+            }
+        }.start()
+    }
 }

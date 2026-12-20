@@ -154,12 +154,13 @@ class MainActivity : ComponentActivity() {
                                 deviceRole = "mobile"
                             }
                         )
-                        else -> ZeroHomeScreen(
+                        "mobile" -> ZeroHomeScreen(
                             onSwitchToTv = {
                                 ZeroTvConfig.setRole(ctx, "tv")
                                 deviceRole = "tv"
                             }
                         )
+                        else -> Box(modifier = Modifier.fillMaxSize().background(WarmBg))
                     }
                     if (deviceRole.isBlank() && !showSplash) {
                         DeviceRolePickerDialog(
@@ -307,13 +308,16 @@ fun ZeroHomeScreen(onSwitchToTv: () -> Unit = {}) {
         }
     }
 
+    fun isNotifPermissionGranted(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else true
+    }
+
     LaunchedEffect(Unit) {
         ZeroNotificationHelper.ensureChannel(context)
-        val missingAny = checkMissingRuntime().isNotEmpty() ||
-            !Settings.canDrawOverlays(context) ||
-            !ZeroAccessibilityService.isConnected.value ||
-            !isBatteryUnrestricted()
-        if (missingAny) {
+        val needsMobilePerm = !isNotifPermissionGranted() || !isBatteryUnrestricted()
+        if (needsMobilePerm) {
             showPermissionsPopup = true
         }
     }
@@ -1233,15 +1237,12 @@ fun ZeroHomeScreen(onSwitchToTv: () -> Unit = {}) {
 
     if (showPermissionsPopup) {
         val _refresh = permTick
-        val micOk = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val missingRuntime = checkMissingRuntime()
-        val overlayOk = Settings.canDrawOverlays(context)
+        val notifOk = isNotifPermissionGranted()
         val batteryOk = isBatteryUnrestricted()
-        val notifReaderOk = isNotifListenerEnabled()
-        val allCoreDone = micOk && missingRuntime.isEmpty() && overlayOk && accessibilityConnected && batteryOk
+        val allMobileDone = notifOk && batteryOk
 
-        LaunchedEffect(allCoreDone, _refresh) {
-            if (allCoreDone) {
+        LaunchedEffect(allMobileDone, _refresh) {
+            if (allMobileDone) {
                 showPermissionsPopup = false
             }
         }
@@ -1249,46 +1250,25 @@ fun ZeroHomeScreen(onSwitchToTv: () -> Unit = {}) {
         AlertDialog(
             onDismissRequest = { showPermissionsPopup = false },
             containerColor = CardWhite,
+            shape = RoundedCornerShape(22.dp),
             title = {
-                Text("Setup Zero Permissions", fontWeight = FontWeight.Bold, color = CharcoalText, fontSize = 18.sp)
+                Text("Quick Mobile Setup", fontWeight = FontWeight.Bold, color = CharcoalText, fontSize = 17.sp)
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     Text(
-                        "Allow these once so Auto-Pilot, Mic, Notch Pill, and Screen Control work smoothly.",
+                        "Mobile mode only needs Notifications and Unrestricted Battery to stay connected with your TV.",
                         color = MutedText,
-                        fontSize = 12.5.sp
+                        fontSize = 12.sp
                     )
                     PermissionRow(
-                        title = "Mic & Core Permissions",
-                        granted = missingRuntime.isEmpty(),
+                        title = "Notifications",
+                        granted = notifOk,
                         onAllow = {
-                            allRuntimePermLauncher.launch(coreRuntimePerms)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                allRuntimePermLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                            }
                         }
-                    )
-                    PermissionRow(
-                        title = "Display Over Other Apps",
-                        granted = overlayOk,
-                        onAllow = {
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:${context.packageName}")
-                                )
-                            )
-                        }
-                    )
-                    PermissionRow(
-                        title = "Accessibility Control",
-                        granted = accessibilityConnected,
-                        onAllow = {
-                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                        }
-                    )
-                    PermissionRow(
-                        title = "All Files Access",
-                        granted = isAllFilesAccessGranted(),
-                        onAllow = { openAllFilesAccessSettings() }
                     )
                     PermissionRow(
                         title = "Battery Unrestricted",
@@ -1304,29 +1284,13 @@ fun ZeroHomeScreen(onSwitchToTv: () -> Unit = {}) {
                             }
                         }
                     )
-                    PermissionRow(
-                        title = "Notification Reader (Optional)",
-                        granted = notifReaderOk,
-                        onAllow = {
-                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                        }
-                    )
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        if (missingRuntime.isNotEmpty()) {
-                            allRuntimePermLauncher.launch(missingRuntime.toTypedArray())
-                        } else if (!overlayOk) {
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:${context.packageName}")
-                                )
-                            )
-                        } else if (!accessibilityConnected) {
-                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        if (!notifOk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            allRuntimePermLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
                         } else if (!batteryOk) {
                             runCatching {
                                 context.startActivity(
@@ -1340,9 +1304,10 @@ fun ZeroHomeScreen(onSwitchToTv: () -> Unit = {}) {
                             showPermissionsPopup = false
                         }
                     },
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = CoralOrange)
                 ) {
-                    Text(if (allCoreDone) "Done" else "Allow Next", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text(if (allMobileDone) "Done" else "Allow", color = Color.White, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -1354,146 +1319,213 @@ fun ZeroHomeScreen(onSwitchToTv: () -> Unit = {}) {
     }
 
     if (showSettings) {
-        AlertDialog(
-            onDismissRequest = { showSettings = false },
-            title = { Text("Zero Settings", fontWeight = FontWeight.Bold) },
-            text = {
+        Dialog(onDismissRequest = { showSettings = false }) {
+            Surface(
+                color = CardWhite,
+                shape = RoundedCornerShape(22.dp),
+                tonalElevation = 0.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 360.dp)
+                    .border(1.dp, BorderLight, RoundedCornerShape(22.dp))
+            ) {
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .padding(16.dp)
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("AI Provider", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MutedText)
+                    // Compact Header
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.zero_logo_orange),
+                            contentDescription = "Zero",
+                            modifier = Modifier.size(26.dp).clip(RoundedCornerShape(8.dp))
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            "Settings",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = CharcoalText,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { showSettings = false },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = MutedText, modifier = Modifier.size(18.dp))
+                        }
+                    }
+
+                    // Provider Segmented Pill
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(WarmBg)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         listOf("nvidia" to "NVIDIA NIM", "gemini" to "Gemini").forEach { (id, label) ->
                             val sel = aiProvider == id
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (sel) CoralOrange else WarmBg)
-                                    .border(1.dp, if (sel) CoralOrange else BorderLight, RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(if (sel) CoralOrange else Color.Transparent)
                                     .clickable { aiProvider = id }
-                                    .padding(vertical = 8.dp),
+                                    .padding(vertical = 7.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (sel) Color.White else CharcoalText)
+                                Text(
+                                    label,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (sel) Color.White else CharcoalText
+                                )
                             }
                         }
                     }
-                    OutlinedTextField(
-                        value = nvidiaApiKey,
-                        onValueChange = { nvidiaApiKey = it },
-                        label = { Text("NVIDIA API Key (nvapi-...)") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = nvidiaModel,
-                        onValueChange = { nvidiaModel = it },
-                        label = { Text("NVIDIA Model ID") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = apiKey,
-                        onValueChange = { apiKey = it },
-                        label = { Text("Google AI Studio API Key (Optional)") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = updateRepo,
-                        onValueChange = { updateRepo = it },
-                        label = { Text("Update Channel (owner/repo)") },
-                        singleLine = true
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Auto-Sync Updates", fontSize = 14.sp)
-                        Switch(checked = autoSyncEnabled, onCheckedChange = { autoSyncEnabled = it })
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Dynamic Island Notch Pill", fontSize = 14.sp)
-                        Switch(checked = overlayEnabled, onCheckedChange = { checked ->
-                            overlayEnabled = checked
-                            prefs.edit().putBoolean("overlay_enabled", checked).apply()
-                            if (checked && !Settings.canDrawOverlays(context)) {
-                                context.startActivity(
-                                    Intent(
-                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                        Uri.parse("package:${context.packageName}")
-                                    )
-                                )
-                            } else if (checked) {
-                                ZeroFloatingService.start(context)
-                            } else {
-                                ZeroFloatingService.stop(context)
-                            }
-                        })
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            if (!Settings.canDrawOverlays(context)) {
-                                context.startActivity(
-                                    Intent(
-                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                        Uri.parse("package:${context.packageName}")
-                                    )
-                                )
-                            } else {
-                                val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-                                if (!pm.isIgnoringBatteryOptimizations(context.packageName)) {
-                                    context.startActivity(
-                                        Intent(
-                                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                            Uri.parse("package:${context.packageName}")
-                                        )
-                                    )
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            if (!Settings.canDrawOverlays(context)) "Grant Overlay Permission (One-Time)"
-                            else "Keep Alive (Battery Unrestricted)",
-                            color = CharcoalText
+
+                    // Active Provider Fields Only (keeps dialog small & clean)
+                    if (aiProvider == "nvidia") {
+                        OutlinedTextField(
+                            value = nvidiaApiKey,
+                            onValueChange = { nvidiaApiKey = it },
+                            label = { Text("NVIDIA API Key", fontSize = 11.5.sp) },
+                            placeholder = { Text("nvapi-...", fontSize = 11.5.sp) },
+                            singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.5.sp),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = nvidiaModel,
+                            onValueChange = { nvidiaModel = it },
+                            label = { Text("Model ID", fontSize = 11.5.sp) },
+                            singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.sp),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = apiKey,
+                            onValueChange = { apiKey = it },
+                            label = { Text("Gemini API Key", fontSize = 11.5.sp) },
+                            placeholder = { Text("AIza...", fontSize = 11.5.sp) },
+                            singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 12.5.sp),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
+
+                    // Compact Options Card
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(WarmBg)
+                            .border(1.dp, BorderLight, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Auto Updates", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = CharcoalText)
+                            Switch(
+                                checked = autoSyncEnabled,
+                                onCheckedChange = { autoSyncEnabled = it },
+                                colors = SwitchDefaults.colors(checkedTrackColor = CoralOrange)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Notch Pill Overlay", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = CharcoalText)
+                            Switch(
+                                checked = overlayEnabled,
+                                onCheckedChange = { checked ->
+                                    overlayEnabled = checked
+                                    prefs.edit().putBoolean("overlay_enabled", checked).apply()
+                                    if (checked && !Settings.canDrawOverlays(context)) {
+                                        context.startActivity(
+                                            Intent(
+                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                Uri.parse("package:${context.packageName}")
+                                            )
+                                        )
+                                    } else if (checked) {
+                                        ZeroFloatingService.start(context)
+                                    } else {
+                                        ZeroFloatingService.stop(context)
+                                    }
+                                },
+                                colors = SwitchDefaults.colors(checkedTrackColor = CoralOrange)
+                            )
+                        }
+                    }
+
+                    // Quick Actions Row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                showSettings = false
+                                showPermissionsPopup = true
+                            },
+                            shape = RoundedCornerShape(11.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f).height(36.dp)
+                        ) {
+                            Text("Permissions", fontSize = 11.5.sp, color = CharcoalText, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showSettings = false
+                                onSwitchToTv()
+                            },
+                            shape = RoundedCornerShape(11.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f).height(36.dp)
+                        ) {
+                            Text("TV Mode", fontSize = 11.5.sp, color = CharcoalText, maxLines = 1)
+                        }
+                    }
+
+                    // Save Button
                     Button(
                         onClick = {
-                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            prefs.edit()
+                                .putString("ai_provider", aiProvider)
+                                .putString("nvidia_api_key", nvidiaApiKey.trim())
+                                .putString("nvidia_model", nvidiaModel.trim().ifBlank { "nvidia/nemotron-3.5-super-vl-120b-a12b" })
+                                .putString("gemini_api_key", apiKey.trim())
+                                .putString("update_repo", updateRepo.trim())
+                                .putBoolean("auto_sync", autoSyncEnabled)
+                                .apply()
+                            showSettings = false
                         },
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = CoralOrange),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().height(42.dp)
                     ) {
-                        Text(if (accessibilityConnected) "Accessibility Connected" else "Enable Accessibility Control")
+                        Text("Save", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    prefs.edit()
-                        .putString("ai_provider", aiProvider)
-                        .putString("nvidia_api_key", nvidiaApiKey.trim())
-                        .putString("nvidia_model", nvidiaModel.trim().ifBlank { "nvidia/nemotron-3.5-super-vl-120b-a12b" })
-                        .putString("gemini_api_key", apiKey.trim())
-                        .putString("update_repo", updateRepo.trim())
-                        .putBoolean("auto_sync", autoSyncEnabled)
-                        .apply()
-                    showSettings = false
-                }) {
-                    Text("Save", color = CoralOrange, fontWeight = FontWeight.Bold)
-                }
             }
-        )
+        }
     }
     }
 }
@@ -2184,7 +2216,7 @@ private fun ChatAttachmentCard(att: ChatAttachment) {
     val context = LocalContext.current
     val ext = att.name.substringAfterLast('.', "").lowercase()
     val isSvg = ext == "svg"
-    val isImage = ext in setOf("png", "jpg", "jpeg", "webp", "gif", "svg")
+    val isImage = ext in setOf("png", "jpg", "jpeg", "webp", "gif", "svg", "bmp") || att.mimeType.lowercase().startsWith("image/")
     val isVideo = ext in setOf("mp4", "mkv", "webm", "mov")
     val isAudio = ext in setOf("mp3", "wav", "ogg", "m4a", "aac")
 
@@ -2217,52 +2249,91 @@ private fun ChatAttachmentCard(att: ChatAttachment) {
 
     when {
         isImage -> {
-            val bitmap = remember(att.path) {
-                if (isSvg) renderSvgToBitmap(File(att.path))
-                else runCatching { BitmapFactory.decodeFile(att.path) }.getOrNull()
+            val bitmap by produceState<Bitmap?>(initialValue = null, att.path) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val file = File(att.path)
+                    if (!file.exists()) return@withContext null
+                    if (isSvg) {
+                        renderSvgToBitmap(file)
+                    } else {
+                        runCatching {
+                            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            BitmapFactory.decodeFile(file.absolutePath, bounds)
+                            var sample = 1
+                            val maxDim = 1600
+                            while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+                                sample *= 2
+                            }
+                            BitmapFactory.decodeFile(
+                                file.absolutePath,
+                                BitmapFactory.Options().apply { inSampleSize = sample }
+                            )
+                        }.getOrNull()
+                    }
+                }
             }
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(WarmBg)
                     .border(1.dp, BorderLight, RoundedCornerShape(14.dp))
             ) {
-                if (bitmap != null) {
+                val bmp = bitmap
+                if (bmp != null) {
                     Image(
-                        bitmap = bitmap.asImageBitmap(),
+                        bitmap = bmp.asImageBitmap(),
                         contentDescription = att.name,
-                        contentScale = ContentScale.Crop,
+                        contentScale = ContentScale.FillWidth,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(190.dp)
+                            .heightIn(min = 120.dp, max = 340.dp)
                             .clickable { showImageViewer = true }
                     )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(att.name, color = CharcoalText, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Text(formatFileSize(att.sizeBytes), color = MutedText, fontSize = 10.5.sp)
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        IconButton(
+                            onClick = { saveFileToDevice(context, att) },
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xB3000000))
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = "Save image", tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                        IconButton(
+                            onClick = { launchFile(share = true) },
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xB3000000))
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = "Share image", tint = Color.White, modifier = Modifier.size(14.dp))
+                        }
                     }
-                    IconButton(onClick = { saveFileToDevice(context, att) }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.Download, contentDescription = "Save image", tint = CoralOrange, modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = { launchFile(share = true) }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.Share, contentDescription = "Share image", tint = CharcoalText, modifier = Modifier.size(16.dp))
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(att.name, color = MutedText, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                        Text(formatFileSize(att.sizeBytes), color = MutedText, fontSize = 11.sp)
                     }
                 }
             }
-            if (showImageViewer && bitmap != null) {
+            val viewerBmp = bitmap
+            if (showImageViewer && viewerBmp != null) {
                 Dialog(
                     onDismissRequest = { showImageViewer = false },
                     properties = DialogProperties(usePlatformDefaultWidth = false)
                 ) {
                     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
                         Image(
-                            bitmap = bitmap.asImageBitmap(),
+                            bitmap = viewerBmp.asImageBitmap(),
                             contentDescription = att.name,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize().clickable { showImageViewer = false }
@@ -2685,8 +2756,94 @@ private fun ZeroTvNodeDashboard(onSwitchToMobile: () -> Unit) {
     val localIp = remember { ZeroTvConfig.getLocalIpAddress() }
     val accOk by ZeroAccessibilityService.isConnected.collectAsState()
 
+    val tvPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { }
+    var showTvPermsPopup by remember { mutableStateOf(false) }
+
+    fun isTvNotifOk(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    } else true
+
+    fun isTvBatteryOk(): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
     LaunchedEffect(Unit) {
         ZeroTvNodeService.start(context)
+        val missingAny = !Settings.canDrawOverlays(context) || !accOk || !isTvNotifOk() || !isTvBatteryOk()
+        if (missingAny) {
+            showTvPermsPopup = true
+        }
+    }
+
+    if (showTvPermsPopup) {
+        val overlayOk = Settings.canDrawOverlays(context)
+        val notifOk = isTvNotifOk()
+        val batteryOk = isTvBatteryOk()
+        AlertDialog(
+            onDismissRequest = { showTvPermsPopup = false },
+            containerColor = CardWhite,
+            shape = RoundedCornerShape(22.dp),
+            title = {
+                Text("TV Node Permissions", fontWeight = FontWeight.Bold, color = CharcoalText, fontSize = 18.sp)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text(
+                        "Allow these on your Android TV so Mobile can control, click, read screen, and show the top notch during tasks.",
+                        color = MutedText,
+                        fontSize = 12.sp
+                    )
+                    PermissionRow(
+                        title = "Display Over Other Apps",
+                        granted = overlayOk,
+                        onAllow = {
+                            context.startActivity(
+                                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                            )
+                        }
+                    )
+                    PermissionRow(
+                        title = "Accessibility Control",
+                        granted = accOk,
+                        onAllow = {
+                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        }
+                    )
+                    PermissionRow(
+                        title = "Notifications",
+                        granted = notifOk,
+                        onAllow = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                tvPermLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                            }
+                        }
+                    )
+                    PermissionRow(
+                        title = "Battery Unrestricted",
+                        granted = batteryOk,
+                        onAllow = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
+                                )
+                            }
+                        }
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showTvPermsPopup = false },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralOrange)
+                ) {
+                    Text("Done", color = Color.White, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
     }
 
     Column(
