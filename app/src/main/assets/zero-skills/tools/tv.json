@@ -1,0 +1,163 @@
+[
+  {
+    "name": "tv_status",
+    "description": "Check live if the paired Android TV is ON or OFF, current app, resolution, and latency.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "tv_read_screen",
+    "description": "Read the live Accessibility UI screen tree of the paired Android TV.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "tv_tap",
+    "description": "Move the TV's floating obsidian mouse cursor and click a node_id or (x, y) coordinate on the TV screen.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "node_id": {
+          "type": "STRING",
+          "description": "Node ID from tv_read_screen"
+        },
+        "x": {
+          "type": "INTEGER",
+          "description": "X coordinate"
+        },
+        "y": {
+          "type": "INTEGER",
+          "description": "Y coordinate"
+        }
+      },
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "tv_type_text",
+    "description": "Type text into a focused or specified input box on the TV.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "node_id": {
+          "type": "STRING",
+          "description": "Optional input node ID"
+        },
+        "text": {
+          "type": "STRING",
+          "description": "Text to type"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "tv_scroll",
+    "description": "Scroll the TV screen up, down, left, or right.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "direction": {
+          "type": "STRING",
+          "description": "up, down, left, or right"
+        }
+      },
+      "required": [
+        "direction"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "tv_press_key",
+    "description": "Press a TV remote/system key: home, back, recents, volume_up, volume_down, mute.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "key": {
+          "type": "STRING",
+          "description": "home, back, recents, volume_up, volume_down, mute"
+        }
+      },
+      "required": [
+        "key"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "tv_open_app",
+    "description": "Open an installed app on the Android TV by name or package (e.g. YouTube, Netflix, Settings).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "app_name": {
+          "type": "STRING",
+          "description": "App name or package"
+        }
+      },
+      "required": [
+        "app_name"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "tv_play_youtube",
+    "description": "Search or play a YouTube video directly on the paired Android TV.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "query": {
+          "type": "STRING",
+          "description": "Video search query"
+        },
+        "url": {
+          "type": "STRING",
+          "description": "Optional direct YouTube URL"
+        }
+      },
+      "required": []
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "tv_notch_status",
+    "description": "Update the live activity label on the Android TV's top notch pill (2-3 words max).",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {
+        "text": {
+          "type": "STRING",
+          "description": "Short activity text for TV notch"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "requires_confirmation": false
+  },
+  {
+    "name": "tv_screenshot",
+    "description": "Inspect the current visual/UI screen state of the paired Android TV.",
+    "parameters": {
+      "type": "OBJECT",
+      "properties": {},
+      "required": []
+    },
+    "requires_confirmation": false
+  }
+]

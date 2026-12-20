@@ -22,6 +22,8 @@ import com.zero.agent.tools.CallsToolHandler
 import com.zero.agent.tools.EmailToolHandler
 import com.zero.agent.tools.FilesToolHandler
 import com.zero.agent.tools.CodeToolHandler
+import com.zero.agent.tv.ZeroTvClient
+import com.zero.agent.tv.ZeroTvConfig
 import com.zero.agent.tools.DeviceToolHandler
 import com.zero.agent.tools.MediaToolHandler
 import com.zero.agent.tools.MessagingToolHandler
@@ -222,6 +224,7 @@ class ZeroAgentEngine(private val context: Context) {
                     repeat(conversationHistory.size - 120) { conversationHistory.removeAt(0) }
                 }
 
+                if (ZeroTvConfig.getPairedTvIp(context).isNotBlank()) { runCatching { skillRegistry.loadCategory("tv") } }
                 val systemInstruction = buildString {
                     appendLine(skillRegistry.getSkillsIndex())
                     appendLine("Current mode: autoPilot=$autoPilot, screenVision=$includeScreen.")
@@ -234,7 +237,7 @@ class ZeroAgentEngine(private val context: Context) {
                         appendLine("WORKING CONTEXT (actions already completed recently):")
                         completedActions.takeLast(30).forEach { appendLine("- $it") }
                     }
-                    appendLine("PYTHON FIRST: Prefer Python inside Zero's local Linux shell (load_skill('code') -> run_in_sandbox) for math, charts, motion graphics, image editing, audio (wav/mp3), video (mp4), zip, and text files. Whenever you create or export ANY file (mp4, mp3, wav, zip, txt, png, pdf, etc.), call send_file_to_chat(path) so it appears directly in Zero chat with Open/Share buttons.")
+                    appendLine("ZERO HOME (MOBILE + ANDROID TV): You are the single AI brain running on Mobile. When the user mentions TV, YouTube on TV, volume on TV, or home control, use `tv_*` tools (`tv_status` to check ON/OFF in real time, `tv_play_youtube`, `tv_open_app`, `tv_read_screen`, `tv_tap` with floating mouse cursor, `tv_type_text`, `tv_scroll`, `tv_press_key`, `tv_notch_status`). Always update the TV notch pill cleanly via `tv_notch_status` when acting on the TV. When the user asks what video/app is playing on TV, call `tv_status` + `tv_read_screen` and report clearly. When the user asks for a TV screenshot, call `tv_screenshot` — it automatically sends the live image into Mobile chat. Terminal/Linux shell has been removed in Zero Home mode.")
                     appendLine("POPULAR APPS: You know how to navigate Gemini, ChatGPT, YouTube, Instagram, CapCut, VN, InShot, Lightroom, and Android Settings via read_screen -> Act -> Verify. Use system_diagnostics for live temperature (°C), battery, RAM, and storage; use get_app_full_details for full app specs.")
                     appendLine("When the user asks for latest WhatsApp, Telegram, Instagram, or SMS notifications, you can read them quickly via read_notifications. If the user asks to check/summarize latest emails or Gmail (especially unread mails), open Gmail and read them deeply as below.")
                     appendLine("DEEP EMAIL READING: When the user asks to check or summarize latest/unread emails in Gmail (or any mail app), do NOT just skim subject lines from the inbox list. Open the app, read the inbox, and rapidly go through each latest/unread email one by one: tap -> read full content -> back -> next email (repeat for the latest unread emails, scrolling if needed), then give a complete, clear summary of every opened email.")
@@ -804,6 +807,7 @@ class ZeroAgentEngine(private val context: Context) {
                 "email" -> emailHandler.execute(toolName, args)
                 "calendar" -> calendarHandler.execute(toolName, args)
                 "device" -> deviceHandler.execute(toolName, args)
+                "tv" -> ZeroTvClient.executeSync(context, toolName, args)
                 "media" -> mediaHandler.execute(toolName, args)
                 "web" -> webHandler.execute(toolName, args)
                 "code" -> codeHandler.execute(toolName, args)

@@ -311,6 +311,38 @@ class ZeroAccessibilityService : AccessibilityService() {
         }
     }
 
+
+    suspend fun captureScreenshotJpegBytes(maxWidth: Int = 1280, quality: Int = 72): ByteArray? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return suspendCancellableCoroutine { cont ->
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    val bytes = runCatching {
+                        val hwBitmap = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                        if (hwBitmap != null) {
+                            val soft = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                            hwBitmap.recycle()
+                            val scaled = if (soft.width > maxWidth) {
+                                val h = (soft.height * (maxWidth.toFloat() / soft.width)).toInt().coerceAtLeast(1)
+                                Bitmap.createScaledBitmap(soft, maxWidth, h, true).also { soft.recycle() }
+                            } else soft
+                            val out = ByteArrayOutputStream()
+                            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                            scaled.recycle()
+                            out.toByteArray()
+                        } else null
+                    }.getOrNull()
+                    screenshot.hardwareBuffer.close()
+                    if (cont.isActive) cont.resume(bytes)
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    if (cont.isActive) cont.resume(null)
+                }
+            })
+        }
+    }
+
     // --- APPS TOOLS ---
     fun listInstalledApps(query: String? = null): List<String> {
         val pm = packageManager

@@ -109,7 +109,11 @@ import com.zero.agent.notifications.ZeroNotificationHelper
 import com.zero.agent.overlay.ZeroFloatingService
 import com.zero.agent.overlay.ZeroOverlayState
 import com.zero.agent.studio.SoundMotionStudioSheet
-import com.zero.agent.terminal.ZeroTerminalSheet
+import com.zero.agent.tv.TvLiveStatus
+import com.zero.agent.tv.ZeroTvClient
+import com.zero.agent.tv.ZeroTvConfig
+import com.zero.agent.tv.ZeroTvNodeServer
+import com.zero.agent.tv.ZeroTvNodeService
 import com.zero.agent.termux.TermuxTerminalState
 import com.zero.agent.termux.ZeroTermuxBridge
 import com.zero.agent.voice.ZeroVoiceController
@@ -139,8 +143,36 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 var showSplash by remember { mutableStateOf(true) }
+                val ctx = LocalContext.current
+                var deviceRole by remember { mutableStateOf(ZeroTvConfig.getRole(ctx)) }
                 Box(modifier = Modifier.fillMaxSize()) {
-                    ZeroHomeScreen()
+                    when (deviceRole) {
+                        "tv" -> ZeroTvNodeDashboard(
+                            onSwitchToMobile = {
+                                ZeroTvNodeService.stop(ctx)
+                                ZeroTvConfig.setRole(ctx, "mobile")
+                                deviceRole = "mobile"
+                            }
+                        )
+                        else -> ZeroHomeScreen(
+                            onSwitchToTv = {
+                                ZeroTvConfig.setRole(ctx, "tv")
+                                deviceRole = "tv"
+                            }
+                        )
+                    }
+                    if (deviceRole.isBlank() && !showSplash) {
+                        DeviceRolePickerDialog(
+                            onPickMobile = {
+                                ZeroTvConfig.setRole(ctx, "mobile")
+                                deviceRole = "mobile"
+                            },
+                            onPickTv = {
+                                ZeroTvConfig.setRole(ctx, "tv")
+                                deviceRole = "tv"
+                            }
+                        )
+                    }
                     if (showSplash) {
                         ZeroVideoSplashOverlay(onFinish = { showSplash = false })
                     }
@@ -179,7 +211,20 @@ fun ZeroHomeScreen() {
     var overlayEnabled by remember { mutableStateOf(prefs.getBoolean("overlay_enabled", false)) }
     var showSettings by remember { mutableStateOf(false) }
     var showStudio by remember { mutableStateOf(false) }
-    var showTerminal by remember { mutableStateOf(false) }
+    var showTvDialog by remember { mutableStateOf(false) }
+    var tvLiveStatus by remember { mutableStateOf(TvLiveStatus()) }
+    var pairedTvIp by remember { mutableStateOf(ZeroTvConfig.getPairedTvIp(context)) }
+
+    LaunchedEffect(pairedTvIp) {
+        while (true) {
+            if (pairedTvIp.isNotBlank()) {
+                tvLiveStatus = ZeroTvClient.pingTv(context)
+            } else {
+                tvLiveStatus = TvLiveStatus()
+            }
+            delay(3000L)
+        }
+    }
 
     var permTick by remember { mutableStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -641,20 +686,60 @@ fun ZeroHomeScreen() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(
+                val tvOnline = tvLiveStatus.reachable && tvLiveStatus.tvOn
+                val tvHasPair = pairedTvIp.isNotBlank()
+                Row(
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(CardWhite)
-                        .border(1.dp, BorderLight, CircleShape)
-                        .clickable { showTerminal = true },
-                    contentAlignment = Alignment.Center
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            when {
+                                tvOnline -> Color(0xFFEAF7EF)
+                                tvHasPair -> Color(0xFFFFEFEA)
+                                else -> CardWhite
+                            }
+                        )
+                        .border(
+                            1.dp,
+                            when {
+                                tvOnline -> SyncGreen
+                                tvHasPair -> CoralOrange
+                                else -> BorderLight
+                            },
+                            RoundedCornerShape(50)
+                        )
+                        .clickable { showTvDialog = true }
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    tvOnline -> SyncGreen
+                                    tvHasPair -> Color(0xFFD93025)
+                                    else -> MutedText
+                                }
+                            )
+                    )
                     Icon(
-                        imageVector = Icons.Rounded.Terminal,
-                        contentDescription = "Zero Native Terminal",
+                        imageVector = Icons.Rounded.Tv,
+                        contentDescription = "Zero Home TV",
                         tint = CharcoalText,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = when {
+                            tvOnline -> "ON"
+                            tvHasPair -> "OFF"
+                            else -> "TV"
+                        },
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = CharcoalText
                     )
                 }
                 Box(
@@ -1121,8 +1206,25 @@ fun ZeroHomeScreen() {
         )
     }
 
-    if (showTerminal) {
-        ZeroTerminalSheet(onDismiss = { showTerminal = false })
+    if (showTvDialog) {
+        TvPairDialog(
+            currentIp = pairedTvIp,
+            liveStatus = tvLiveStatus,
+            onDismiss = { showTvDialog = false },
+            onPaired = { newIp ->
+                pairedTvIp = newIp
+                showTvDialog = false
+            },
+            onDisconnect = {
+                ZeroTvConfig.clearPairedTv(context)
+                pairedTvIp = ""
+                tvLiveStatus = TvLiveStatus()
+            },
+            onSwitchDeviceToTv = {
+                showTvDialog = false
+                onSwitchToTv()
+            }
+        )
     }
 
     if (showStudio) {
@@ -2417,6 +2519,265 @@ private fun ChatAttachmentCard(att: ChatAttachment) {
                     Icon(Icons.Rounded.Share, contentDescription = "Share file", tint = CoralOrange, modifier = Modifier.size(16.dp))
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun DeviceRolePickerDialog(
+    onPickMobile: () -> Unit,
+    onPickTv: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = {},
+        containerColor = CardWhite,
+        title = {
+            Text("Choose Device Mode", fontWeight = FontWeight.Bold, color = CharcoalText, fontSize = 19.sp)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Install Zero on both your phone and Android TV. Pick this device's role:",
+                    color = MutedText,
+                    fontSize = 13.sp
+                )
+                Button(
+                    onClick = onPickMobile,
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralOrange),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                ) {
+                    Text("Mobile • AI Controller", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                }
+                OutlinedButton(
+                    onClick = onPickTv,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                ) {
+                    Icon(Icons.Rounded.Tv, contentDescription = null, tint = CharcoalText, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Android TV • Home Node", color = CharcoalText, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                }
+            }
+        },
+        confirmButton = {}
+    )
+}
+
+@Composable
+private fun TvPairDialog(
+    currentIp: String,
+    liveStatus: TvLiveStatus,
+    onDismiss: () -> Unit,
+    onPaired: (String) -> Unit,
+    onDisconnect: () -> Unit,
+    onSwitchDeviceToTv: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var ipInput by remember { mutableStateOf(currentIp) }
+    var codeInput by remember { mutableStateOf("") }
+    var statusMsg by remember { mutableStateOf("") }
+    var pairing by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardWhite,
+        title = {
+            Text("Zero Home • Android TV", fontWeight = FontWeight.Bold, color = CharcoalText, fontSize = 18.sp)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (currentIp.isNotBlank()) {
+                    val isOnline = liveStatus.reachable && liveStatus.tvOn
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isOnline) Color(0xFFEAF7EF) else Color(0xFFFFEFEA))
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(if (isOnline) SyncGreen else Color(0xFFD93025))
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isOnline) "TV ON • ${liveStatus.model}" else "TV OFF / Unreachable",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = CharcoalText
+                            )
+                            Text(
+                                text = if (isOnline) "${currentIp} • ${liveStatus.latencyMs}ms" else currentIp,
+                                fontSize = 11.sp,
+                                color = MutedText
+                            )
+                        }
+                        TextButton(onClick = onDisconnect) {
+                            Text("Unpair", color = Color(0xFFD93025), fontSize = 12.sp)
+                        }
+                    }
+                }
+                Text(
+                    "Open Zero in TV Mode on your Android TV and enter the IP + 6-digit code shown there:",
+                    color = MutedText,
+                    fontSize = 12.sp
+                )
+                OutlinedTextField(
+                    value = ipInput,
+                    onValueChange = { ipInput = it },
+                    label = { Text("TV IP Address (e.g. 192.168.1.5)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = codeInput,
+                    onValueChange = { if (it.length <= 6) codeInput = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("6-Digit Pairing Code") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (statusMsg.isNotBlank()) {
+                    Text(statusMsg, fontSize = 12.sp, color = CoralOrange, fontWeight = FontWeight.Medium)
+                }
+                TextButton(onClick = onSwitchDeviceToTv, modifier = Modifier.fillMaxWidth()) {
+                    Text("Switch THIS device to TV Mode", color = MutedText, fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (pairing) return@Button
+                    pairing = true
+                    statusMsg = "Connecting…"
+                    scope.launch {
+                        val (ok, msg) = ZeroTvClient.pairTv(context, ipInput, ZeroTvConfig.DEFAULT_PORT, codeInput)
+                        pairing = false
+                        statusMsg = msg
+                        if (ok) onPaired(ipInput.trim())
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = CoralOrange)
+            ) {
+                Text(if (pairing) "Pairing…" else "Login to TV", color = Color.White, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = MutedText)
+            }
+        }
+    )
+}
+
+@Composable
+private fun ZeroTvNodeDashboard(onSwitchToMobile: () -> Unit) {
+    val context = LocalContext.current
+    val serverState by ZeroTvNodeServer.state.collectAsState()
+    var pairCode by remember { mutableStateOf(ZeroTvConfig.getOrCreatePairCode(context)) }
+    val localIp = remember { ZeroTvConfig.getLocalIpAddress() }
+    val accOk by ZeroAccessibilityService.isConnected.collectAsState()
+
+    LaunchedEffect(Unit) {
+        ZeroTvNodeService.start(context)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(WarmBg)
+            .windowInsetsPadding(WindowInsets.systemBars)
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.zero_logo_orange),
+            contentDescription = "Zero TV",
+            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(18.dp))
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text("Zero Home • TV Node", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = CharcoalText)
+        Spacer(modifier = Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(if (serverState.running) Color(0xFFEAF7EF) else Color(0xFFFFEFEA))
+                .border(1.dp, if (serverState.running) SyncGreen else CoralOrange, RoundedCornerShape(50))
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = if (serverState.pairedConnected) "MOBILE CONNECTED • ${serverState.lastActivity}"
+                else if (serverState.running) "ONLINE • Waiting for Mobile"
+                else "STARTING…",
+                color = CharcoalText,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Spacer(modifier = Modifier.height(22.dp))
+        Surface(
+            color = CardWhite,
+            shape = RoundedCornerShape(22.dp),
+            modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth().border(1.dp, BorderLight, RoundedCornerShape(22.dp))
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Enter on your Mobile Zero app", color = MutedText, fontSize = 13.sp)
+                Text("IP Address:  $localIp", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = CharcoalText)
+                Text(
+                    text = pairCode,
+                    fontSize = 40.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = CoralOrange,
+                    letterSpacing = 6.sp
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = { pairCode = ZeroTvConfig.regeneratePairCode(context) }) {
+                        Text("New Code", color = CharcoalText)
+                    }
+                    Button(
+                        onClick = {
+                            if (serverState.running) ZeroTvNodeService.stop(context)
+                            else ZeroTvNodeService.start(context)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = if (serverState.running) Color(0xFF2A211F) else CoralOrange)
+                    ) {
+                        Text(if (serverState.running) "Stop Node" else "Start Node", color = Color.White)
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(18.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+                onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            ) {
+                Text(if (accOk) "Accessibility ✓" else "Enable Accessibility", color = if (accOk) SyncGreen else CoralOrange)
+            }
+            OutlinedButton(
+                onClick = {
+                    context.startActivity(
+                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                    )
+                }
+            ) {
+                Text("Notch Overlay", color = CharcoalText)
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        TextButton(onClick = onSwitchToMobile) {
+            Text("Switch to Mobile Controller Mode", color = MutedText, fontSize = 12.5.sp)
         }
     }
 }
