@@ -194,7 +194,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ZeroHomeScreen() {
+fun ZeroHomeScreen(onSwitchToTv: () -> Unit = {}) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("zero_prefs", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
