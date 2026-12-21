@@ -2723,7 +2723,7 @@ private fun TvPairDialog(
                 )
                 if (currentIp.isNotBlank()) {
                     fun sendKey(k: String) {
-                        scope.launch(Dispatchers.IO) {
+                        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                             ZeroTvClient.executeSync(context, "tv_press_key", org.json.JSONObject().put("key", k))
                         }
                     }
