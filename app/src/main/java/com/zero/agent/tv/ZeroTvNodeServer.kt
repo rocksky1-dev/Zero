@@ -10,8 +10,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Base64
+import android.view.KeyEvent
 import com.zero.agent.accessibility.ZeroAccessibilityService
 import com.zero.agent.overlay.ZeroCursorOverlay
+import com.zero.agent.overlay.ZeroFloatingService
 import com.zero.agent.overlay.ZeroOverlayState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +40,8 @@ object ZeroTvNodeServer {
     val state = _state.asStateFlow()
 
     private var serverSocket: ServerSocket? = null
+    @Volatile
+    private var appContextRef: Context? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val autoHideRunnable = Runnable {
@@ -45,9 +49,29 @@ object ZeroTvNodeServer {
     }
 
     private fun showNotchForTask(text: String, timeoutMs: Long = 14_000L) {
+        val ctx = appContextRef
+        if (ctx != null && !ZeroFloatingService.isAttached) {
+            runCatching { ZeroFloatingService.start(ctx) }
+        }
         mainHandler.removeCallbacks(autoHideRunnable)
         ZeroOverlayState.setActing(text)
         mainHandler.postDelayed(autoHideRunnable, timeoutMs)
+    }
+
+    private fun dispatchMediaKey(am: AudioManager, keyCode: Int): Boolean {
+        return runCatching {
+            val now = System.currentTimeMillis()
+            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun tryInputKeyEvent(keyCode: Int): Boolean {
+        return runCatching {
+            val proc = Runtime.getRuntime().exec(arrayOf("sh", "-c", "input keyevent $keyCode"))
+            proc.waitFor() == 0
+        }.getOrDefault(false)
     }
 
     private fun hideNotchNow() {
@@ -58,6 +82,7 @@ object ZeroTvNodeServer {
     fun start(context: Context, port: Int = ZeroTvConfig.DEFAULT_PORT) {
         if (_state.value.running) return
         val appCtx = context.applicationContext
+        appContextRef = appCtx
         scope.launch {
             runCatching {
                 val ss = ServerSocket(port)
@@ -231,7 +256,7 @@ object ZeroTvNodeServer {
                     }
                     showNotchForTask("Clicking")
                     val (tw, th) = svc.getRealScreenSize()
-                    val ok = svc.tap(nodeId, x, y)
+                    val ok = svc.tap(nodeId, x, y) || (nodeId == null && svc.clickFocusedNode())
                     val after = svc.captureScreenTree(maxNodes = 80)
                     JSONObject().put("ok", ok)
                         .put("tapped_x", coords?.first?.toInt() ?: -1)
@@ -260,19 +285,56 @@ object ZeroTvNodeServer {
                 }
 
                 "tv_press_key" -> {
-                    val key = args.optString("key", "home").lowercase()
+                    val key = args.optString("key", "home").trim().lowercase()
+                    val count = args.optInt("count", 1).coerceIn(1, 15)
+                    val gapMs = args.optLong("delay_ms", 140L).coerceIn(60L, 600L)
                     val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                    showNotchForTask(key)
-                    val ok = when (key) {
-                        "home" -> svc?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) ?: false
-                        "back" -> svc?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) ?: false
-                        "recents" -> svc?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS) ?: false
-                        "volume_up" -> { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI); true }
-                        "volume_down" -> { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI); true }
-                        "mute" -> { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI); true }
+                    showNotchForTask(if (count > 1) "$key x$count" else key)
+                    var method = "none"
+                    var lastOk = false
+                    var pressed = 0
+                    for (step in 1..count) {
+                        val stepOk = when (key) {
+                        "home" -> { method = "global"; svc?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) ?: tryInputKeyEvent(KeyEvent.KEYCODE_HOME) }
+                        "back" -> { method = "global"; svc?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) ?: tryInputKeyEvent(KeyEvent.KEYCODE_BACK) }
+                        "recents" -> { method = "global"; svc?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS) ?: tryInputKeyEvent(KeyEvent.KEYCODE_APP_SWITCH) }
+                        "volume_up" -> { method = "audio"; am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI); true }
+                        "volume_down" -> { method = "audio"; am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI); true }
+                        "mute" -> { method = "audio"; am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI); true }
+                        "play_pause" -> { method = "media"; dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
+                        "play" -> { method = "media"; dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PLAY) }
+                        "pause" -> { method = "media"; dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PAUSE) }
+                        "next" -> { method = "media"; dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_NEXT) }
+                        "prev", "previous" -> { method = "media"; dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
+                        "ok", "center", "enter", "select" -> {
+                            val keyOk = tryInputKeyEvent(KeyEvent.KEYCODE_DPAD_CENTER)
+                            if (keyOk) { method = "keyevent"; true }
+                            else { method = "a11y_focus_click"; svc?.clickFocusedNode() ?: false }
+                        }
+                        "up" -> {
+                            if (tryInputKeyEvent(KeyEvent.KEYCODE_DPAD_UP)) { method = "keyevent"; true }
+                            else { method = "scroll_fallback"; svc?.scrollDirection("up") ?: false }
+                        }
+                        "down" -> {
+                            if (tryInputKeyEvent(KeyEvent.KEYCODE_DPAD_DOWN)) { method = "keyevent"; true }
+                            else { method = "scroll_fallback"; svc?.scrollDirection("down") ?: false }
+                        }
+                        "left" -> {
+                            if (tryInputKeyEvent(KeyEvent.KEYCODE_DPAD_LEFT)) { method = "keyevent"; true }
+                            else { method = "scroll_fallback"; svc?.scrollDirection("left") ?: false }
+                        }
+                        "right" -> {
+                            if (tryInputKeyEvent(KeyEvent.KEYCODE_DPAD_RIGHT)) { method = "keyevent"; true }
+                            else { method = "scroll_fallback"; svc?.scrollDirection("right") ?: false }
+                        }
+                        "menu" -> { method = "keyevent"; tryInputKeyEvent(KeyEvent.KEYCODE_MENU) }
                         else -> false
+                        }
+                        lastOk = stepOk
+                        if (stepOk) pressed++
+                        if (step < count) runCatching { Thread.sleep(gapMs) }
                     }
-                    JSONObject().put("ok", ok).put("key", key)
+                    JSONObject().put("ok", lastOk).put("key", key).put("count", count).put("pressed_count", pressed).put("method", method)
                 }
 
                 "tv_open_app" -> {

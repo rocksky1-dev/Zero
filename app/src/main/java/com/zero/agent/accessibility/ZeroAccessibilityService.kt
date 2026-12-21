@@ -179,6 +179,44 @@ class ZeroAccessibilityService : AccessibilityService() {
         return null
     }
 
+    fun clickFocusedNode(): Boolean {
+        val roots = buildList {
+            rootInActiveWindow?.let { add(it) }
+            windows?.forEach { it.root?.let { r -> add(r) } }
+        }
+        fun tryClickChain(start: AccessibilityNodeInfo?): Boolean {
+            var cur = start
+            var depth = 0
+            while (cur != null && depth < 4) {
+                if (cur.isClickable && cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+                cur = cur.parent
+                depth++
+            }
+            return start?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
+        }
+        for (root in roots) {
+            val f1 = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (f1 != null && tryClickChain(f1)) return true
+            val f2 = root.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY)
+            if (f2 != null && tryClickChain(f2)) return true
+        }
+        fun searchFocused(node: AccessibilityNodeInfo?, seen: IntArray): AccessibilityNodeInfo? {
+            if (node == null || seen[0] > 180) return null
+            seen[0]++
+            if (node.isFocused || node.isSelected || node.isAccessibilityFocused) return node
+            for (i in 0 until node.childCount) {
+                val found = searchFocused(node.getChild(i), seen)
+                if (found != null) return found
+            }
+            return null
+        }
+        for (root in roots) {
+            val hit = searchFocused(root, intArrayOf(0))
+            if (hit != null && tryClickChain(hit)) return true
+        }
+        return false
+    }
+
     fun tap(nodeId: String?, x: Int?, y: Int?): Boolean {
         val coords = resolveCoordinates(nodeId, x, y)
         if (!nodeId.isNullOrBlank()) {

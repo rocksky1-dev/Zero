@@ -45,6 +45,10 @@ class ZeroFloatingService : Service() {
         const val ACTION_START_AUTO_LISTEN = "com.zero.agent.START_AUTO_LISTEN"
         const val ACTION_STOP_AUTOPILOT = "com.zero.agent.STOP_AUTOPILOT"
 
+        @Volatile
+        var isAttached: Boolean = false
+            private set
+
         private val WAKE_REGEX = Regex("(?i)\\b(zero|ziro)\\b[,.:!?\\s]*")
         private const val ARMED_WINDOW_MS = 10_000L
 
@@ -146,11 +150,22 @@ class ZeroFloatingService : Service() {
             ZeroOverlayState.status.collectLatest { status ->
                 val isTvMode = ZeroTvConfig.getRole(this@ZeroFloatingService) == "tv"
                 pillView?.updateStatus(status)
-                if (isTvMode) {
-                    val showOnTv = status.isActive && !status.isAccessibilityOff
-                    pillView?.visibility = if (showOnTv) View.VISIBLE else View.GONE
-                } else {
-                    pillView?.visibility = View.VISIBLE
+                val pvVis = pillView
+                val lpVis = layoutParams
+                if (pvVis != null) {
+                    if (isTvMode) {
+                        val showOnTv = status.isActive && !status.isAccessibilityOff
+                        pvVis.alpha = if (showOnTv) 1f else 0f
+                        pvVis.visibility = if (showOnTv) View.VISIBLE else View.INVISIBLE
+                        if (showOnTv) {
+                            pvVis.requestLayout()
+                            pvVis.invalidate()
+                            if (lpVis != null) runCatching { windowManager?.updateViewLayout(pvVis, lpVis) }
+                        }
+                    } else {
+                        pvVis.alpha = 1f
+                        pvVis.visibility = View.VISIBLE
+                    }
                 }
                 val keepAwake = status.isActive && !status.isListening && !status.isAccessibilityOff
                 val pv = pillView
@@ -188,6 +203,9 @@ class ZeroFloatingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (pillView == null && Settings.canDrawOverlays(this)) {
+            attachNotchOverlay()
+        }
         startForegroundWithNotification(
             when {
                 isServiceListening && isWakeArmed() -> "Listening..."
@@ -456,11 +474,14 @@ class ZeroFloatingService : Service() {
 
         if (ZeroTvConfig.getRole(this) == "tv") {
             val st = ZeroOverlayState.status.value
-            view.visibility = if (st.isActive && !st.isAccessibilityOff) View.VISIBLE else View.GONE
+            val showNow = st.isActive && !st.isAccessibilityOff
+            view.alpha = if (showNow) 1f else 0f
+            view.visibility = if (showNow) View.VISIBLE else View.INVISIBLE
         }
         layoutParams = params
         pillView = view
-        runCatching { windowManager?.addView(view, params) }
+        val added = runCatching { windowManager?.addView(view, params); true }.getOrDefault(false)
+        isAttached = added
     }
 
     private fun detachOverlay() {
@@ -469,6 +490,7 @@ class ZeroFloatingService : Service() {
             runCatching { windowManager?.removeView(v) }
         }
         pillView = null
+        isAttached = false
     }
 
     private fun startForegroundWithNotification(text: String) {

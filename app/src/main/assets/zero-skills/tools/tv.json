@@ -82,13 +82,17 @@
   },
   {
     "name": "tv_press_key",
-    "description": "Press a TV remote/system key: home, back, recents, volume_up, volume_down, mute.",
+    "description": "Press a TV remote/system key: up, down, left, right, ok, enter, back, home, recents, menu, play_pause, play, pause, next, prev, volume_up, volume_down, mute. On YouTube TV, use ok to open the highlighted video.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
         "key": {
           "type": "STRING",
-          "description": "home, back, recents, volume_up, volume_down, mute"
+          "description": "up, down, left, right, ok, enter, back, home, recents, menu, play_pause, play, pause, next, prev, volume_up, volume_down, mute"
+        },
+        "count": {
+          "type": "INTEGER",
+          "description": "How many times to press this key in one batch (1-15, default 1). Use this to jump multiple rows/items before checking tv_screenshot."
         }
       },
       "required": [
