@@ -89,6 +89,18 @@ object ZeroTvClient {
         if (ip.isBlank() || token.isBlank()) {
             return JSONObject().put("ok", false).put("error", "No TV paired yet. Tap the TV icon in Zero's top bar to login/pair with your Android TV.")
         }
+        if (toolName == "tv_press_key" && GoogleTvRemoteClient.isPaired(context)) {
+            val key = args.optString("key", "").trim().lowercase()
+            val count = args.optInt("count", 1).coerceIn(1, 15)
+            val ok = GoogleTvRemoteClient.sendKeySync(context, key, count)
+            if (ok) {
+                return JSONObject()
+                    .put("ok", true)
+                    .put("key", key)
+                    .put("count", count)
+                    .put("method", "google_tv_remote_v2")
+            }
+        }
         if (toolName == "tv_status") {
             val t0 = System.currentTimeMillis()
             return runCatching {

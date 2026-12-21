@@ -2651,6 +2651,10 @@ private fun TvPairDialog(
     var codeInput by remember { mutableStateOf("") }
     var statusMsg by remember { mutableStateOf("") }
     var pairing by remember { mutableStateOf(false) }
+    var gtvPaired by remember { mutableStateOf(com.zero.agent.tv.GoogleTvRemoteClient.isPaired(context)) }
+    var gtvCode by remember { mutableStateOf("") }
+    var gtvMsg by remember { mutableStateOf("") }
+    var gtvBusy by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2659,7 +2663,10 @@ private fun TvPairDialog(
             Text("Zero Home • Android TV", fontWeight = FontWeight.Bold, color = CharcoalText, fontSize = 18.sp)
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 if (currentIp.isNotBlank()) {
                     val isOnline = liveStatus.reachable && liveStatus.tvOn
                     Row(
@@ -2714,6 +2721,131 @@ private fun TvPairDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (currentIp.isNotBlank()) {
+                    fun sendKey(k: String) {
+                        scope.launch(Dispatchers.IO) {
+                            ZeroTvClient.executeSync(context, "tv_press_key", org.json.JSONObject().put("key", k))
+                        }
+                    }
+                    Surface(
+                        color = WarmBg,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.dp, BorderLight, RoundedCornerShape(16.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (gtvPaired) "Google TV Native Remote ✓" else "Acer TV Remote (Pair Google TV)",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (gtvPaired) SyncGreen else MutedText
+                                )
+                                if (gtvPaired) {
+                                    TextButton(
+                                        onClick = {
+                                            com.zero.agent.tv.GoogleTvRemoteClient.clearPairing(context)
+                                            gtvPaired = false
+                                            gtvMsg = "Google TV remote unpaired."
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                    ) {
+                                        Text("Reset", fontSize = 10.sp, color = MutedText)
+                                    }
+                                }
+                            }
+                            if (!gtvPaired) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (gtvBusy) return@OutlinedButton
+                                            gtvBusy = true
+                                            gtvMsg = "Sending pairing request to TV…"
+                                            scope.launch {
+                                                val (_, m) = com.zero.agent.tv.GoogleTvRemoteClient.startPairing(currentIp)
+                                                gtvBusy = false
+                                                gtvMsg = m
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(32.dp)
+                                    ) {
+                                        Text("1. Get TV Code", fontSize = 10.sp, color = CoralOrange)
+                                    }
+                                    OutlinedTextField(
+                                        value = gtvCode,
+                                        onValueChange = { if (it.length <= 6) gtvCode = it.uppercase() },
+                                        placeholder = { Text("6-char", fontSize = 10.sp) },
+                                        singleLine = true,
+                                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp),
+                                        modifier = Modifier.weight(1f).height(46.dp)
+                                    )
+                                    Button(
+                                        onClick = {
+                                            if (gtvBusy) return@Button
+                                            gtvBusy = true
+                                            scope.launch {
+                                                val (ok, m) = com.zero.agent.tv.GoogleTvRemoteClient.finishPairing(context, currentIp, gtvCode)
+                                                gtvBusy = false
+                                                gtvPaired = ok
+                                                gtvMsg = m
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = CoralOrange),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(32.dp)
+                                    ) {
+                                        Text("2. Pair", fontSize = 10.sp, color = Color.White)
+                                    }
+                                }
+                                if (gtvMsg.isNotBlank()) {
+                                    Text(gtvMsg, fontSize = 10.5.sp, color = CoralOrange)
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(onClick = { sendKey("source") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), modifier = Modifier.height(32.dp)) { Text("Source", fontSize = 10.5.sp, color = CharcoalText) }
+                                OutlinedButton(onClick = { sendKey("settings") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), modifier = Modifier.height(32.dp)) { Text("Settings", fontSize = 10.5.sp, color = CharcoalText) }
+                                OutlinedButton(onClick = { sendKey("power") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), modifier = Modifier.height(32.dp)) { Text("Power", fontSize = 10.5.sp, color = Color(0xFFD93025)) }
+                            }
+                            // D-Pad
+                            OutlinedButton(onClick = { sendKey("up") }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(40.dp)) { Text("▲", fontSize = 12.sp, color = CharcoalText) }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedButton(onClick = { sendKey("left") }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(40.dp)) { Text("◀", fontSize = 12.sp, color = CharcoalText) }
+                                Button(onClick = { sendKey("ok") }, colors = ButtonDefaults.buttonColors(containerColor = CoralOrange), shape = CircleShape, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(46.dp)) { Text("OK", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+                                OutlinedButton(onClick = { sendKey("right") }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(40.dp)) { Text("▶", fontSize = 12.sp, color = CharcoalText) }
+                            }
+                            OutlinedButton(onClick = { sendKey("down") }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(40.dp)) { Text("▼", fontSize = 12.sp, color = CharcoalText) }
+                            // Nav row
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(onClick = { sendKey("back") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), modifier = Modifier.height(32.dp)) { Text("Back", fontSize = 10.5.sp, color = CharcoalText) }
+                                OutlinedButton(onClick = { sendKey("home") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), modifier = Modifier.height(32.dp)) { Text("Home", fontSize = 10.5.sp, color = CharcoalText) }
+                                OutlinedButton(onClick = { sendKey("menu") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), modifier = Modifier.height(32.dp)) { Text("Menu", fontSize = 10.5.sp, color = CharcoalText) }
+                            }
+                            // Volume + Media row
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(onClick = { sendKey("volume_down") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), modifier = Modifier.height(32.dp)) { Text("Vol-", fontSize = 10.5.sp, color = CharcoalText) }
+                                OutlinedButton(onClick = { sendKey("mute") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), modifier = Modifier.height(32.dp)) { Text("Mute", fontSize = 10.5.sp, color = CharcoalText) }
+                                OutlinedButton(onClick = { sendKey("volume_up") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), modifier = Modifier.height(32.dp)) { Text("Vol+", fontSize = 10.5.sp, color = CharcoalText) }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(onClick = { sendKey("prev") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), modifier = Modifier.height(32.dp)) { Text("Prev", fontSize = 10.5.sp, color = CharcoalText) }
+                                OutlinedButton(onClick = { sendKey("play_pause") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), modifier = Modifier.height(32.dp)) { Text("Play/Pause", fontSize = 10.5.sp, color = CoralOrange) }
+                                OutlinedButton(onClick = { sendKey("next") }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp), modifier = Modifier.height(32.dp)) { Text("Next", fontSize = 10.5.sp, color = CharcoalText) }
+                            }
+                        }
+                    }
+                }
                 if (statusMsg.isNotBlank()) {
                     Text(statusMsg, fontSize = 12.sp, color = CoralOrange, fontWeight = FontWeight.Medium)
                 }

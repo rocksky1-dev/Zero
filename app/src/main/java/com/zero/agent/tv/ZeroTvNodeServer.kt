@@ -256,7 +256,13 @@ object ZeroTvNodeServer {
                     }
                     showNotchForTask("Clicking")
                     val (tw, th) = svc.getRealScreenSize()
-                    val ok = svc.tap(nodeId, x, y) || (nodeId == null && svc.clickFocusedNode())
+                    val curPkg = runCatching { svc.rootInActiveWindow?.packageName?.toString().orEmpty() }.getOrDefault("")
+                    val isLeanbackYt = curPkg.contains("youtube.tv", ignoreCase = true)
+                    val ok = if (isLeanbackYt) {
+                        tryInputKeyEvent(KeyEvent.KEYCODE_DPAD_CENTER) || svc.clickFocusedNode() || svc.tap(nodeId, x, y)
+                    } else {
+                        svc.tap(nodeId, x, y) || (nodeId == null && svc.clickFocusedNode())
+                    }
                     val after = svc.captureScreenTree(maxNodes = 80)
                     JSONObject().put("ok", ok)
                         .put("tapped_x", coords?.first?.toInt() ?: -1)
@@ -328,6 +334,22 @@ object ZeroTvNodeServer {
                             else { method = "scroll_fallback"; svc?.scrollDirection("right") ?: false }
                         }
                         "menu" -> { method = "keyevent"; tryInputKeyEvent(KeyEvent.KEYCODE_MENU) }
+                        "source", "input" -> { method = "keyevent"; tryInputKeyEvent(KeyEvent.KEYCODE_TV_INPUT) }
+                        "power", "sleep" -> { method = "keyevent"; tryInputKeyEvent(KeyEvent.KEYCODE_SLEEP) || tryInputKeyEvent(KeyEvent.KEYCODE_POWER) }
+                        "channel_up", "ch_up" -> { method = "keyevent"; tryInputKeyEvent(KeyEvent.KEYCODE_CHANNEL_UP) }
+                        "channel_down", "ch_down" -> { method = "keyevent"; tryInputKeyEvent(KeyEvent.KEYCODE_CHANNEL_DOWN) }
+                        "settings" -> {
+                            method = "intent"
+                            runCatching {
+                                context.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                true
+                            }.getOrDefault(false)
+                        }
+                        "youtube" -> {
+                            method = "intent"
+                            val li = context.packageManager.getLaunchIntentForPackage("com.google.android.youtube.tv")
+                            if (li != null) { li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); context.startActivity(li); true } else false
+                        }
                         else -> false
                         }
                         lastOk = stepOk

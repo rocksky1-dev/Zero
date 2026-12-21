@@ -240,7 +240,7 @@ class ZeroAgentEngine(private val context: Context) {
                         appendLine("WORKING CONTEXT (actions already completed recently):")
                         completedActions.takeLast(30).forEach { appendLine("- $it") }
                     }
-                    appendLine("ZERO HOME (MOBILE + ANDROID TV): You are the single AI brain running on Mobile. When the user mentions TV, YouTube on TV, volume on TV, or home control, use `tv_*` tools (`tv_status` to check ON/OFF in real time, `tv_play_youtube`, `tv_open_app`, `tv_read_screen`, `tv_tap` with floating mouse cursor, `tv_type_text`, `tv_scroll`, `tv_press_key`, `tv_notch_status`). On YouTube TV / Leanback TV apps, touch `tv_tap` often does not open videos — after `tv_play_youtube` search results load, count how many moves are needed and batch them in ONE call using `tv_press_key(key=\"up\"|\"down\"|\"left\"|\"right\", count=N)` instead of pressing one-by-one; then call `tv_screenshot` to verify the white focus border is on the exact video before pressing `tv_press_key(key=\"ok\")`. Always update the TV notch pill cleanly via `tv_notch_status` when acting on the TV. When the user asks what video/app is playing on TV, call `tv_status` + `tv_read_screen` and report clearly. When the user asks for a TV screenshot, call `tv_screenshot` — it automatically sends the live image into Mobile chat. Terminal/Linux shell has been removed in Zero Home mode.")
+                                        appendLine("ZERO HOME (MOBILE + ANDROID TV): You are the single AI brain running on Mobile. Use `tv_status` to check TV ON/OFF live, `tv_play_youtube` to open/search YouTube, and `tv_open_app` to launch apps. IMPORTANT: NEVER use `tv_tap` cursor on Android TV / YouTube TV — always use the TV remote tool `tv_press_key` (`up`, `down`, `left`, `right`, `ok`, `back`, `home`, `play_pause`, `volume_up`, `volume_down`, `mute`). Count how many moves are needed and batch them via `tv_press_key(key=\"up\"|\"down\"|\"left\"|\"right\", count=N)` instead of pressing one-by-one. After navigating, call `tv_screenshot` — you CAN visually see the TV JPEG image returned to you, so locate the white D-Pad focus highlight yourself and press `tv_press_key(key=\"ok\")` when focused on the right video. Never ask the user what is on screen. If a screenshot is pure black while YouTube is open, a DRM-protected video is likely playing. Always update the TV notch pill cleanly via `tv_notch_status` when acting on the TV.")
                     appendLine("POPULAR APPS: You know how to navigate Gemini, ChatGPT, YouTube, Instagram, CapCut, VN, InShot, Lightroom, and Android Settings via read_screen -> Act -> Verify. Use system_diagnostics for live temperature (°C), battery, RAM, and storage; use get_app_full_details for full app specs.")
                     appendLine("When the user asks for latest WhatsApp, Telegram, Instagram, or SMS notifications, you can read them quickly via read_notifications. If the user asks to check/summarize latest emails or Gmail (especially unread mails), open Gmail and read them deeply as below.")
                     appendLine("DEEP EMAIL READING: When the user asks to check or summarize latest/unread emails in Gmail (or any mail app), do NOT just skim subject lines from the inbox list. Open the app, read the inbox, and rapidly go through each latest/unread email one by one: tap -> read full content -> back -> next email (repeat for the latest unread emails, scrolling if needed), then give a complete, clear summary of every opened email.")
@@ -347,6 +347,7 @@ class ZeroAgentEngine(private val context: Context) {
 
                     // Execute all function calls in this turn and append functionResponse parts
                     val responseParts = JSONArray()
+                    var pendingTvVisionFile: java.io.File? = null
                     var shouldFinish = false
 
                     for (fc in functionCalls) {
@@ -448,6 +449,9 @@ class ZeroAgentEngine(private val context: Context) {
                                         sizeBytes = af.length()
                                     )
                                 )
+                                if (toolName == "tv_screenshot" && guessMime.startsWith("image/")) {
+                                    pendingTvVisionFile = af
+                                }
                             }
                         }
                         val postPkg = toolResultJson.optString("post_package", "")
@@ -494,6 +498,36 @@ class ZeroAgentEngine(private val context: Context) {
                                 put("parts", responseParts)
                             }
                         )
+                    }
+                    val tvImg = pendingTvVisionFile
+                    if (tvImg != null && tvImg.exists() && tvImg.length() in 1L..2_500_000L) {
+                        val b64 = runCatching {
+                            android.util.Base64.encodeToString(tvImg.readBytes(), android.util.Base64.NO_WRAP)
+                        }.getOrNull()
+                        if (!b64.isNullOrBlank()) {
+                            val visionNote = "Live TV screenshot captured. Inspect the image visually (locate the white D-Pad focus highlight, count up/down/left/right presses needed, use tv_press_key with count=N, and press ok only when focused on the right item). Never ask the user what is on screen. A pure black frame while YouTube is open usually means a DRM-protected video is playing."
+                            if (activeProvider == "nvidia") {
+                                openAiHistory.add(
+                                    JSONObject().apply {
+                                        put("role", "user")
+                                        put("content", JSONArray().apply {
+                                            put(JSONObject().put("type", "text").put("text", visionNote))
+                                            put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$b64")))
+                                        })
+                                    }
+                                )
+                            } else {
+                                conversationHistory.add(
+                                    JSONObject().apply {
+                                        put("role", "user")
+                                        put("parts", JSONArray().apply {
+                                            put(JSONObject().put("text", visionNote))
+                                            put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", b64)))
+                                        })
+                                    }
+                                )
+                            }
+                        }
                     }
 
                     if (shouldFinish) break

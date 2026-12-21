@@ -21,7 +21,7 @@
   },
   {
     "name": "tv_tap",
-    "description": "Move the TV's floating obsidian mouse cursor and click a node_id or (x, y) coordinate on the TV screen.",
+    "description": "FALLBACK ONLY (avoid on YouTube TV/Leanback — use tv_press_key remote with up/down/left/right/ok instead!). Clicks a node_id or (x, y) on the TV screen.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -82,13 +82,13 @@
   },
   {
     "name": "tv_press_key",
-    "description": "Press a TV remote/system key: up, down, left, right, ok, enter, back, home, recents, menu, play_pause, play, pause, next, prev, volume_up, volume_down, mute. On YouTube TV, use ok to open the highlighted video.",
+    "description": "Press a TV remote/system key: up, down, left, right, ok, enter, back, home, recents, menu, play_pause, play, pause, next, prev, volume_up, volume_down, mute, source, power, settings, youtube, channel_up, channel_down. On YouTube TV, use ok to open the highlighted video.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
         "key": {
           "type": "STRING",
-          "description": "up, down, left, right, ok, enter, back, home, recents, menu, play_pause, play, pause, next, prev, volume_up, volume_down, mute"
+          "description": "up, down, left, right, ok, enter, back, home, recents, menu, play_pause, play, pause, next, prev, volume_up, volume_down, mute, source, power, settings, youtube, channel_up, channel_down"
         },
         "count": {
           "type": "INTEGER",
@@ -156,7 +156,7 @@
   },
   {
     "name": "tv_screenshot",
-    "description": "Inspect the current visual/UI screen state of the paired Android TV.",
+    "description": "Capture a live visual JPEG screenshot of the paired Android TV. Both the AI (vision) and the user receive this image.",
     "parameters": {
       "type": "OBJECT",
       "properties": {},
