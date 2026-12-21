@@ -2806,10 +2806,26 @@ private fun ZeroTvNodeDashboard(onSwitchToMobile: () -> Unit) {
                         }
                     )
                     PermissionRow(
-                        title = "Accessibility Control",
+                        title = "1. Allow Restricted (App Info)",
                         granted = accOk,
                         onAllow = {
-                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:${context.packageName}")
+                                    )
+                                )
+                            }
+                        }
+                    )
+                    PermissionRow(
+                        title = "2. Accessibility Control",
+                        granted = accOk,
+                        onAllow = {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            }
                         }
                     )
                     PermissionRow(
@@ -2920,7 +2936,21 @@ private fun ZeroTvNodeDashboard(onSwitchToMobile: () -> Unit) {
             OutlinedButton(
                 onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             ) {
-                Text(if (accOk) "Accessibility ✓" else "Enable Accessibility", color = if (accOk) SyncGreen else CoralOrange)
+                Text(if (accOk) "Accessibility ✓" else "Accessibility", color = if (accOk) SyncGreen else CoralOrange)
+            }
+            OutlinedButton(
+                onClick = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                        )
+                    }
+                }
+            ) {
+                Text("App Info", color = CharcoalText)
             }
             OutlinedButton(
                 onClick = {
@@ -2929,8 +2959,16 @@ private fun ZeroTvNodeDashboard(onSwitchToMobile: () -> Unit) {
                     )
                 }
             ) {
-                Text("Notch Overlay", color = CharcoalText)
+                Text("Overlay", color = CharcoalText)
             }
+        }
+        if (!accOk) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Android 14 TV: Open App Info → Allow restricted settings, then turn ON Accessibility.",
+                color = MutedText,
+                fontSize = 11.5.sp
+            )
         }
         Spacer(modifier = Modifier.height(10.dp))
         TextButton(onClick = onSwitchToMobile) {

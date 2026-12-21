@@ -83,7 +83,7 @@ object ZeroTvNodeServer {
 
     private fun handleClient(context: Context, socket: Socket) {
         socket.use { s ->
-            s.soTimeout = 10_000
+            s.soTimeout = 20_000
             val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
             val reqLine = reader.readLine() ?: return
             val parts = reqLine.split(" ")
@@ -147,7 +147,9 @@ object ZeroTvNodeServer {
                 .put("current_package", curPkg)
                 .put("model", Build.MODEL)
                 .put("android_version", Build.VERSION.RELEASE)
-                .put("resolution", "${dm.widthPixels}x${dm.heightPixels}")
+                .put("resolution", if (svc != null) svc.getRealScreenSize().let { "${it.first}x${it.second}" } else "${dm.widthPixels}x${dm.heightPixels}")
+                .put("screen_width", if (svc != null) svc.getRealScreenSize().first else dm.widthPixels)
+                .put("screen_height", if (svc != null) svc.getRealScreenSize().second else dm.heightPixels)
         }
 
         if (method == "POST" && path == "/pair") {
@@ -210,8 +212,11 @@ object ZeroTvNodeServer {
                     if (svc == null) return@runCatching JSONObject().put("ok", false).put("error", "Enable Zero Accessibility on TV.")
                     showNotchForTask("Reading TV")
                     val snap = svc.captureScreenTree(maxNodes = 120)
+                    val (rw, rh) = svc.getRealScreenSize()
                     JSONObject().put("ok", true)
                         .put("package", snap.packageName)
+                        .put("screen_width", rw)
+                        .put("screen_height", rh)
                         .put("screen", snap.treeText)
                 }
 
@@ -225,9 +230,16 @@ object ZeroTvNodeServer {
                         ZeroCursorOverlay.moveToAndTap(context, coords.first, coords.second)
                     }
                     showNotchForTask("Clicking")
+                    val (tw, th) = svc.getRealScreenSize()
                     val ok = svc.tap(nodeId, x, y)
                     val after = svc.captureScreenTree(maxNodes = 80)
-                    JSONObject().put("ok", ok).put("post_package", after.packageName).put("screen_after", after.treeText)
+                    JSONObject().put("ok", ok)
+                        .put("tapped_x", coords?.first?.toInt() ?: -1)
+                        .put("tapped_y", coords?.second?.toInt() ?: -1)
+                        .put("screen_width", tw)
+                        .put("screen_height", th)
+                        .put("post_package", after.packageName)
+                        .put("screen_after", after.treeText)
                 }
 
                 "tv_type_text" -> {
@@ -305,16 +317,20 @@ object ZeroTvNodeServer {
                     if (svc == null) return@runCatching JSONObject().put("ok", false).put("error", "Enable Zero Accessibility on TV.")
                     showNotchForTask("Screenshot")
                     val snap = svc.captureScreenTree(maxNodes = 120)
-                    val jpegBytes = runBlocking { svc.captureScreenshotJpegBytes(maxWidth = 1280, quality = 72) }
+                    val (sw, sh) = svc.getRealScreenSize()
+                    val (jpegBytes, errMsg) = runBlocking { svc.captureScreenshotJpegResult(maxWidth = 1080, quality = 70) }
                     val res = JSONObject()
-                        .put("ok", true)
                         .put("package", snap.packageName)
+                        .put("screen_width", sw)
+                        .put("screen_height", sh)
                         .put("screen", snap.treeText)
                     if (jpegBytes != null && jpegBytes.isNotEmpty()) {
+                        res.put("ok", true)
                         res.put("image_base64", Base64.encodeToString(jpegBytes, Base64.NO_WRAP))
                         res.put("size_bytes", jpegBytes.size)
                     } else {
-                        res.put("note", "Live UI tree captured; image screenshot requires Android 11+ on TV.")
+                        res.put("ok", false)
+                        res.put("error", errMsg ?: "TV screenshot failed.")
                     }
                     res
                 }

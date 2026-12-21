@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.util.Base64
 import android.view.Display
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.zero.agent.overlay.ZeroCursorOverlay
@@ -58,7 +59,13 @@ class ZeroAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
 
     override fun onInterrupt() {
+        // Do not flip _isConnected false on transient system interrupts.
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        instance = null
         _isConnected.value = false
+        return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
@@ -69,8 +76,28 @@ class ZeroAccessibilityService : AccessibilityService() {
         nodeInfoMap.clear()
     }
 
+    fun getRealScreenSize(): Pair<Int, Int> {
+        val wm = getSystemService(WINDOW_SERVICE) as? WindowManager
+        if (wm != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val b = wm.maximumWindowMetrics.bounds
+                if (b.width() > 0 && b.height() > 0) return b.width() to b.height()
+            } else {
+                val pt = android.graphics.Point()
+                @Suppress("DEPRECATION")
+                wm.defaultDisplay.getRealSize(pt)
+                if (pt.x > 0 && pt.y > 0) return pt.x to pt.y
+            }
+        }
+        val dm = resources.displayMetrics
+        return dm.widthPixels to dm.heightPixels
+    }
+
     fun captureScreenTree(maxNodes: Int = 80): ScreenSnapshot {
-        val root = rootInActiveWindow ?: return ScreenSnapshot(
+        val root = rootInActiveWindow
+            ?: windows?.firstOrNull { it.isActive && it.root != null }?.root
+            ?: windows?.maxByOrNull { it.root?.childCount ?: 0 }?.root
+            ?: return ScreenSnapshot(
             packageName = "",
             treeText = "No active window",
             hasPasswordField = false,
@@ -215,14 +242,14 @@ class ZeroAccessibilityService : AccessibilityService() {
     }
 
     fun scrollDirection(direction: String): Boolean {
-        val dm = resources.displayMetrics
-        val cx = dm.widthPixels / 2f
-        val cy = dm.heightPixels / 2f
+        val (w, h) = getRealScreenSize()
+        val cx = w / 2f
+        val cy = h / 2f
         return when (direction.lowercase()) {
-            "down" -> swipe(cx, dm.heightPixels * 0.72f, cx, dm.heightPixels * 0.28f)
-            "up" -> swipe(cx, dm.heightPixels * 0.28f, cx, dm.heightPixels * 0.72f)
-            "left" -> swipe(dm.widthPixels * 0.8f, cy, dm.widthPixels * 0.2f, cy)
-            "right" -> swipe(dm.widthPixels * 0.2f, cy, dm.widthPixels * 0.8f, cy)
+            "down" -> swipe(cx, h * 0.78f, cx, h * 0.22f)
+            "up" -> swipe(cx, h * 0.22f, cx, h * 0.78f)
+            "left" -> swipe(w * 0.82f, cy, w * 0.18f, cy)
+            "right" -> swipe(w * 0.18f, cy, w * 0.82f, cy)
             else -> false
         }
     }
@@ -313,7 +340,13 @@ class ZeroAccessibilityService : AccessibilityService() {
 
 
     suspend fun captureScreenshotJpegBytes(maxWidth: Int = 1280, quality: Int = 72): ByteArray? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return captureScreenshotJpegResult(maxWidth, quality).first
+    }
+
+    suspend fun captureScreenshotJpegResult(maxWidth: Int = 1080, quality: Int = 70): Pair<ByteArray?, String?> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return null to "Screenshot requires Android 11+ (current SDK ${Build.VERSION.SDK_INT})."
+        }
         return suspendCancellableCoroutine { cont ->
             takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
                 override fun onSuccess(screenshot: ScreenshotResult) {
@@ -332,12 +365,23 @@ class ZeroAccessibilityService : AccessibilityService() {
                             out.toByteArray()
                         } else null
                     }.getOrNull()
-                    screenshot.hardwareBuffer.close()
-                    if (cont.isActive) cont.resume(bytes)
+                    runCatching { screenshot.hardwareBuffer.close() }
+                    if (cont.isActive) {
+                        if (bytes != null && bytes.isNotEmpty()) cont.resume(bytes to null)
+                        else cont.resume(null to "Failed to encode screenshot buffer to JPEG.")
+                    }
                 }
 
                 override fun onFailure(errorCode: Int) {
-                    if (cont.isActive) cont.resume(null)
+                    val msg = when (errorCode) {
+                        1 -> "Screenshot internal error (code 1)."
+                        2 -> "Screenshot lacks accessibility access (code 2). Install latest Zero APK and re-enable Accessibility."
+                        3 -> "Screenshot interval too short (code 3). Try again in 1 second."
+                        4 -> "Invalid display for screenshot (code 4)."
+                        5 -> "Secure window blocked screenshot (code 5)."
+                        else -> "Screenshot failed with error code $errorCode."
+                    }
+                    if (cont.isActive) cont.resume(null to msg)
                 }
             })
         }
